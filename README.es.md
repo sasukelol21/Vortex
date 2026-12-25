@@ -20,6 +20,26 @@ Los instaladores están en la sección de [Releases](https://github.com/sasukelo
 - **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
 - **Android (8.0+):** `Vortex-Mobile-1.0.8.apk`
 
+## Capturas
+
+### Windows
+
+<p align="center">
+  <img src="assets/screenshots/pc-home.jpg" alt="Inicio de Vortex en Windows" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/pc-profiles.jpg" alt="Selector de perfiles de Vortex en Windows" width="85%" />
+</p>
+
+### Android
+
+<p align="center">
+  <img src="assets/screenshots/mobile-home.jpg" alt="Inicio de Vortex en Android" width="240" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/mobile-profiles.jpg" alt="Selector de perfiles de Vortex en Android" width="240" />
+</p>
+
 ## Qué trae
 
 ### Escritorio (`desktop/`)
@@ -50,7 +70,7 @@ Vortex/
 ├── desktop/    # Aplicación de escritorio en Rust + instalador de Windows
 ├── mobile/     # Aplicación de Android en Kotlin + Jetpack Compose
 ├── docs/       # Página web (GitHub Pages, ES / EN)
-└── assets/     # Icono oficial
+└── assets/     # Icono oficial y capturas
 ```
 
 ## Compilar desde el código

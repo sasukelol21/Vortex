@@ -286,6 +286,104 @@
       margin-top: 8px;
     }
 
+    .shots-group {
+      margin-bottom: 28px;
+    }
+
+    .shots-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 12px;
+    }
+
+    .shots-pc {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .shot-card {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--rim);
+      border-radius: 20px;
+      overflow: hidden;
+      cursor: zoom-in;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .shot-card:hover {
+      transform: translateY(-3px);
+      border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+    }
+
+    .shot-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .shot-card figcaption {
+      padding: 11px 16px;
+      font-size: 13px;
+      color: var(--ink-2);
+      border-top: 1px solid var(--rim);
+    }
+
+    .shots-mobile {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 22px;
+    }
+
+    .shot-phone {
+      width: 248px;
+      border-radius: 28px;
+      padding: 8px;
+      background: rgba(14, 10, 24, 0.85);
+      border: 1px solid var(--rim);
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.45);
+    }
+
+    .shot-phone img {
+      border-radius: 21px;
+    }
+
+    .shot-phone figcaption {
+      border-top: none;
+      text-align: center;
+      padding: 10px 8px 4px;
+    }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(6, 4, 12, 0.86);
+      backdrop-filter: blur(12px);
+      cursor: zoom-out;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox img {
+      max-width: min(1120px, 94vw);
+      max-height: 88vh;
+      border-radius: 16px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    }
+
     footer {
       border-top: 1px solid var(--rim);
       margin-top: 48px;
@@ -302,9 +400,10 @@
     footer a:hover { color: var(--ink); }
 
     @media (max-width: 720px) {
-      .grid-2, .install-steps { grid-template-columns: 1fr; }
+      .grid-2, .install-steps, .shots-pc { grid-template-columns: 1fr; }
       nav a { display: none; }
       .hero { padding: 44px 0 36px; }
+      .shot-phone { width: min(260px, 82vw); }
     }
   </style>
 </head>
@@ -318,6 +417,7 @@
         <span>Vortex</span>
       </a>
       <nav>
+        <a href="#screenshots" data-i18n="nav_screenshots">Capturas</a>
         <a href="#features" data-i18n="nav_features">Funciones</a>
         <a href="#themes" data-i18n="nav_themes">Temas</a>
         <a href="#install" data-i18n="nav_install">Instalar</a>
@@ -347,6 +447,39 @@
       <div class="meta-note">
         Windows 10/11 (x64) · Android 8.0+ ·
         <a href="https://github.com/sasukelol21/Vortex/releases" data-i18n="all_releases">Ver todas las versiones</a>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section">
+      <h2 class="section-title" data-i18n="shots_title">Así se ve Vortex</h2>
+      <p class="section-sub" data-i18n="shots_sub">Pulsa en cualquier captura para verla en grande.</p>
+
+      <div class="shots-group">
+        <div class="shots-label" data-i18n="shots_pc_label">Windows · Escritorio</div>
+        <div class="shots-pc">
+          <figure class="shot-card" onclick="openLightbox('screenshots/pc-home.jpg', this)">
+            <img src="screenshots/pc-home.jpg" alt="Vortex Desktop Home" loading="lazy" />
+            <figcaption data-i18n="shot_pc_home">Inicio, carrusel y mixes en Windows</figcaption>
+          </figure>
+          <figure class="shot-card" onclick="openLightbox('screenshots/pc-profiles.jpg', this)">
+            <img src="screenshots/pc-profiles.jpg" alt="Vortex Desktop Profiles" loading="lazy" />
+            <figcaption data-i18n="shot_pc_profiles">Selector de perfiles al abrir la app</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="shots-group">
+        <div class="shots-label" data-i18n="shots_mobile_label">Android · Móvil</div>
+        <div class="shots-mobile">
+          <figure class="shot-card shot-phone" onclick="openLightbox('screenshots/mobile-home.jpg', this)">
+            <img src="screenshots/mobile-home.jpg" alt="Vortex Mobile Home" loading="lazy" />
+            <figcaption data-i18n="shot_mob_home">Inicio y mixes en Android</figcaption>
+          </figure>
+          <figure class="shot-card shot-phone" onclick="openLightbox('screenshots/mobile-profiles.jpg', this)">
+            <img src="screenshots/mobile-profiles.jpg" alt="Vortex Mobile Profiles" loading="lazy" />
+            <figcaption data-i18n="shot_mob_profiles">Perfiles independientes en móvil</figcaption>
+          </figure>
+        </div>
       </div>
     </section>
 
@@ -401,6 +534,10 @@
     </footer>
   </div>
 
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()" aria-hidden="true">
+    <img id="lightbox-img" src="" alt="Vortex preview" />
+  </div>
+
   <script>
     const themes = [
       { es: "Violeta", en: "Violet", bg: "#0c0816", accent: "#a77bff", accent2: "#6366f1" },
@@ -416,6 +553,7 @@
     const i18n = {
       es: {
         title: "Vortex — Reproductor de música",
+        nav_screenshots: "Capturas",
         nav_features: "Funciones",
         nav_themes: "Temas",
         nav_install: "Instalar",
@@ -424,6 +562,14 @@
         btn_win: "Descargar para Windows (.exe)",
         btn_android: "Descargar para Android (.apk)",
         all_releases: "Ver todas las versiones",
+        shots_title: "Así se ve Vortex",
+        shots_sub: "Pulsa en cualquier captura para verla en grande.",
+        shots_pc_label: "Windows · Escritorio",
+        shots_mobile_label: "Android · Móvil",
+        shot_pc_home: "Inicio, carrusel y mixes en Windows",
+        shot_pc_profiles: "Selector de perfiles al abrir la app",
+        shot_mob_home: "Inicio y mixes en Android",
+        shot_mob_profiles: "Perfiles independientes en móvil",
         feat_title: "PC y Móvil",
         feat_sub: "Misma filosofía en ambos dispositivos: consumo bajo, arranque rápido y sin depender de navegadores embebidos.",
         pc: [
@@ -454,6 +600,7 @@
       },
       en: {
         title: "Vortex — Music Player",
+        nav_screenshots: "Screenshots",
         nav_features: "Features",
         nav_themes: "Themes",
         nav_install: "Install",
@@ -462,6 +609,14 @@
         btn_win: "Download for Windows (.exe)",
         btn_android: "Download for Android (.apk)",
         all_releases: "View all releases",
+        shots_title: "Screenshots",
+        shots_sub: "Click any image to view it full size.",
+        shots_pc_label: "Windows · Desktop",
+        shots_mobile_label: "Android · Mobile",
+        shot_pc_home: "Home screen, carousel, and mixes on Windows",
+        shot_pc_profiles: "Startup profile picker",
+        shot_mob_home: "Home screen and mixes on Android",
+        shot_mob_profiles: "Independent profiles on mobile",
         feat_title: "Desktop & Mobile",
         feat_sub: "Same approach on both platforms: low memory usage, fast startup, and no bundled browser.",
         pc: [
@@ -538,6 +693,26 @@
       document.getElementById("list-mobile").innerHTML = t.mobile.map((s) => `<li>${s}</li>`).join("");
       renderThemes();
     }
+
+    function openLightbox(src, fig) {
+      const box = document.getElementById("lightbox");
+      const img = document.getElementById("lightbox-img");
+      img.src = src;
+      const cap = fig && fig.querySelector("figcaption");
+      img.alt = cap ? cap.textContent : "Vortex preview";
+      box.classList.add("open");
+      box.setAttribute("aria-hidden", "false");
+    }
+
+    function closeLightbox() {
+      const box = document.getElementById("lightbox");
+      box.classList.remove("open");
+      box.setAttribute("aria-hidden", "true");
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
 
     const saved = (() => { try { return localStorage.getItem("vortex_lang"); } catch (_) { return null; } })();
     const browserLang = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
