@@ -404,9 +404,16 @@ pub enum Message {
     OpenProfileGate,
     ToggleProfileManage,
     StartCreateProfile,
+    StartEditProfile(String),
     CancelCreateProfile,
     ProfileNameDraftChanged(String),
     ProfileColorDraftChanged([u8; 3]),
+    ProfileArtistQueryChanged(String),
+    SearchProfileArtist,
+    ProfileArtistHitsLoaded(Vec<SearchEntity>),
+    PickProfileArtistAvatar(String, String),
+    ClearProfileArtistAvatar,
+    ProfileAvatarLoaded(String, Option<covers::ProcessedProfileAvatar>),
     SubmitCreateProfile,
     DeleteProfile(String),
     ToggleAskProfileOnLaunch,
@@ -419,8 +426,15 @@ pub struct VortexApp {
     pub show_profile_gate: bool,
     pub profile_manage_mode: bool,
     pub profile_creating: bool,
+    pub profile_editing_id: Option<String>,
     pub profile_name_draft: String,
     pub profile_color_draft: [u8; 3],
+    pub profile_avatar_url_draft: Option<String>,
+    pub profile_avatar_artist_draft: Option<String>,
+    pub profile_artist_query: String,
+    pub profile_artist_searching: bool,
+    pub profile_artist_hits: Vec<SearchEntity>,
+    pub profile_avatars: HashMap<String, covers::ProcessedProfileAvatar>,
     pub profile_anim: f32,
     pub screen: Screen,
     pub prev_screen: Screen,
@@ -621,8 +635,15 @@ impl VortexApp {
             show_profile_gate,
             profile_manage_mode: false,
             profile_creating: false,
+            profile_editing_id: None,
             profile_name_draft: String::new(),
             profile_color_draft: profiles::PROFILE_SWATCHES[0],
+            profile_avatar_url_draft: None,
+            profile_avatar_artist_draft: None,
+            profile_artist_query: String::new(),
+            profile_artist_searching: false,
+            profile_artist_hits: Vec::new(),
+            profile_avatars: HashMap::new(),
             profile_anim: init_profile_anim,
             screen: Screen::Home,
             prev_screen: Screen::Home,
@@ -882,6 +903,152 @@ impl VortexApp {
         self.scroll_animating = true;
     }
 
+    fn prefetch_profile_avatars(&self) -> Task<Message> {
+        let Some(conn) = self.core_conn.clone() else {
+            return Task::none();
+        };
+        let mut tasks = Vec::new();
+        let mut seen = HashSet::new();
+        for prof in &self.config.profiles {
+            if let Some(url) = prof.avatar_url.as_ref() {
+                if !url.is_empty()
+                    && !self.profile_avatars.contains_key(url)
+                    && seen.insert(url.clone())
+                {
+                    let c = conn.clone();
+                    let u = url.clone();
+                    tasks.push(Task::perform(
+                        async move {
+                            let api = CoreClient::new(c);
+                            let av = match api.fetch_url_bytes(&u).await {
+                                Some(b) => tokio::task::spawn_blocking(move || {
+                                    covers::process_profile_avatar_bytes(&b)
+                                })
+                                .await
+                                .ok()
+                                .flatten(),
+                                None => None,
+                            };
+                            (u, av)
+                        },
+                        |(u, av)| Message::ProfileAvatarLoaded(u, av),
+                    ));
+                }
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn prefetch_artist_media(&mut self, page: &ArtistPageData) -> Task<Message> {
+        let pf_tracks = self.prefetch_covers(&page.tracks);
+        let mut tasks = vec![pf_tracks];
+        let Some(conn) = self.core_conn.clone() else {
+            return Task::batch(tasks);
+        };
+
+        // 1. Artist Backdrop
+        let bkey = page.name.to_lowercase();
+        if let Some(cached_bd) = self.artist_backdrop_cache.get(&bkey).cloned() {
+            self.artist_backdrop = Some(cached_bd);
+        } else if let Some(burl) = page.banner_url.clone().or_else(|| page.cover_url.clone()) {
+            let c = conn.clone();
+            let deep = self.config.theme.palette(self.config.mode).deep;
+            tasks.push(Task::perform(
+                async move {
+                    let api = CoreClient::new(c);
+                    let raw = api.fetch_url_bytes(&burl).await;
+                    let processed = match raw {
+                        Some(b) => tokio::task::spawn_blocking(move || {
+                            covers::process_artist_backdrop(&b, deep)
+                        })
+                        .await
+                        .ok(),
+                        None => None,
+                    };
+                    (bkey, processed)
+                },
+                |(k, bd)| Message::ArtistBannerLoaded(k, bd),
+            ));
+        }
+
+        // 2. Square Artist Avatar
+        if let Some(url) = page.cover_url.clone() {
+            let id = format!("artist:{}", page.name);
+            if !self.entity_covers.contains_key(&id) {
+                let c = conn.clone();
+                tasks.push(Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        let cov = match api.fetch_url_bytes(&url).await {
+                            Some(b) => tokio::task::spawn_blocking(move || {
+                                covers::process_cover_bytes(&b)
+                            })
+                            .await
+                            .ok(),
+                            None => None,
+                        };
+                        (id, cov)
+                    },
+                    |(id, cov)| Message::EntityCoverLoaded(id, cov),
+                ));
+            }
+        }
+
+        // 3. Album & Single Release Covers (up to 24 each)
+        for rel in page.albums.iter().take(24).chain(page.singles.iter().take(24)) {
+            let key = format!("rel:{}", rel.id);
+            if self.entity_covers.contains_key(&key) {
+                continue;
+            }
+            if let Some(url) = rel.cover_url.clone() {
+                let c = conn.clone();
+                tasks.push(Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        let cov = match api.fetch_url_bytes(&url).await {
+                            Some(b) => tokio::task::spawn_blocking(move || {
+                                covers::process_cover_bytes(&b)
+                            })
+                            .await
+                            .ok(),
+                            None => None,
+                        };
+                        (key, cov)
+                    },
+                    |(id, cov)| Message::EntityCoverLoaded(id, cov),
+                ));
+            }
+        }
+
+        // 4. Circular Similar Artists Avatars (up to 16)
+        for sim in page.similar.iter().take(16) {
+            let key = format!("sim:{}", sim.id);
+            if self.circle_covers.contains_key(&key) {
+                continue;
+            }
+            if let Some(url) = sim.cover_url.clone() {
+                let c = conn.clone();
+                tasks.push(Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        let cov = match api.fetch_url_bytes(&url).await {
+                            Some(b) => tokio::task::spawn_blocking(move || {
+                                covers::process_circle_cover_bytes(&b)
+                            })
+                            .await
+                            .ok(),
+                            None => None,
+                        };
+                        (key, cov)
+                    },
+                    |(id, cov)| Message::CircleCoverLoaded(id, cov),
+                ));
+            }
+        }
+
+        Task::batch(tasks)
+    }
+
     fn push_nav(&mut self, entry: NavEntry) {
         if self.nav_replaying {
             return;
@@ -1112,7 +1279,7 @@ impl VortexApp {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        for tr in tracks.iter().take(24) {
+        for tr in tracks.iter().take(100) {
             if self.cover_cache.contains_key(&tr.id) || self.cover_requested.contains(&tr.id) {
                 continue;
             }
@@ -1325,7 +1492,7 @@ impl VortexApp {
                 } else {
                     Task::none()
                 };
-                Task::batch([self.load_all_task(), warm, share_task])
+                Task::batch([self.load_all_task(), self.prefetch_profile_avatars(), warm, share_task])
             }
             Message::CoreReady(Err(e)) => {
                 self.toast = Some(e);
@@ -1441,8 +1608,11 @@ impl VortexApp {
                 let cap = if self.scroll_max_y > 0.0 {
                     self.scroll_max_y
                 } else {
-                    12_000.0
+                    16_000.0
                 };
+                if !self.scroll_animating {
+                    self.scroll_target_y = self.scroll_current_y;
+                }
                 self.scroll_target_y = (self.scroll_target_y + dy).clamp(0.0, cap);
                 if self.config.reduced_motion {
                     self.scroll_current_y = self.scroll_target_y;
@@ -1462,11 +1632,13 @@ impl VortexApp {
                 let max_y = (vp.content_bounds().height - vp.bounds().height).max(0.0);
                 self.scroll_max_y = max_y;
                 let actual_y = vp.absolute_offset().y;
-                self.scroll_current_y = actual_y;
                 if !self.scroll_animating {
+                    self.scroll_current_y = actual_y;
                     self.scroll_target_y = actual_y;
                 } else {
+                    // Never let delayed async on_scroll frames yank scroll_current_y backwards!
                     self.scroll_target_y = self.scroll_target_y.clamp(0.0, max_y);
+                    self.scroll_current_y = self.scroll_current_y.clamp(0.0, max_y);
                 }
                 Task::none()
             }
@@ -2060,7 +2232,7 @@ impl VortexApp {
                     self.artist_loading = false;
                     let bkey = page.name.to_lowercase();
                     self.artist_backdrop = self.artist_backdrop_cache.get(&bkey).cloned();
-                    let pf = self.prefetch_covers(&page.tracks);
+                    let pf = self.prefetch_artist_media(&page);
                     self.artist_page = page;
                     return pf;
                 }
@@ -2137,8 +2309,7 @@ impl VortexApp {
                 self.artist_cache
                     .insert(page.name.trim().to_lowercase(), page.clone());
 
-                let pf_tracks = self.prefetch_covers(&page.tracks);
-                let mut tasks = vec![pf_tracks];
+                let mut tasks = vec![self.prefetch_artist_media(&page)];
                 if let Some(conn) = self.core_conn.clone() {
                     // Stage 2 background fetch: load full 20-100 popular tracks without blocking UI!
                     if let Some((songs_bid, songs_params)) = page.top_songs_endpoint.clone() {
@@ -2155,103 +2326,6 @@ impl VortexApp {
                             },
                             |(aid, tracks)| Message::ArtistMoreSongsLoaded(aid, tracks),
                         ));
-                    }
-
-                    // 1. Exact 2-layer Nuvo Artist Backdrop (cached in memory + decoded on spawn_blocking!)
-                    let bkey = page.name.to_lowercase();
-                    if let Some(cached_bd) = self.artist_backdrop_cache.get(&bkey).cloned() {
-                        self.artist_backdrop = Some(cached_bd);
-                    } else if let Some(burl) = page.banner_url.clone().or_else(|| page.cover_url.clone()) {
-                        let c = conn.clone();
-                        let deep = self.config.theme.palette(self.config.mode).deep;
-                        tasks.push(Task::perform(
-                            async move {
-                                let api = CoreClient::new(c);
-                                let raw = api.fetch_url_bytes(&burl).await;
-                                let processed = match raw {
-                                    Some(b) => tokio::task::spawn_blocking(move || {
-                                        covers::process_artist_backdrop(&b, deep)
-                                    })
-                                    .await
-                                    .ok(),
-                                    None => None,
-                                };
-                                (bkey, processed)
-                            },
-                            |(k, bd)| Message::ArtistBannerLoaded(k, bd),
-                        ));
-                    }
-                    // 2. Square Artist Avatar
-                    if let Some(url) = page.cover_url.clone() {
-                        let id = format!("artist:{}", page.name);
-                        if !self.entity_covers.contains_key(&id) {
-                            let c = conn.clone();
-                            tasks.push(Task::perform(
-                                async move {
-                                    let api = CoreClient::new(c);
-                                    let cov = match api.fetch_url_bytes(&url).await {
-                                        Some(b) => tokio::task::spawn_blocking(move || {
-                                            covers::process_cover_bytes(&b)
-                                        })
-                                        .await
-                                        .ok(),
-                                        None => None,
-                                    };
-                                    (id, cov)
-                                },
-                                |(id, cov)| Message::EntityCoverLoaded(id, cov),
-                            ));
-                        }
-                    }
-                    // 3. Album & Single Release Covers (up to 16)
-                    for rel in page.albums.iter().take(10).chain(page.singles.iter().take(10)) {
-                        let key = format!("rel:{}", rel.id);
-                        if self.entity_covers.contains_key(&key) {
-                            continue;
-                        }
-                        if let Some(url) = rel.cover_url.clone() {
-                            let c = conn.clone();
-                            tasks.push(Task::perform(
-                                async move {
-                                    let api = CoreClient::new(c);
-                                    let cov = match api.fetch_url_bytes(&url).await {
-                                        Some(b) => tokio::task::spawn_blocking(move || {
-                                            covers::process_cover_bytes(&b)
-                                        })
-                                        .await
-                                        .ok(),
-                                        None => None,
-                                    };
-                                    (key, cov)
-                                },
-                                |(id, cov)| Message::EntityCoverLoaded(id, cov),
-                            ));
-                        }
-                    }
-                    // 4. Circular Similar Artists Avatars
-                    for sim in page.similar.iter().take(12) {
-                        let key = format!("sim:{}", sim.id);
-                        if self.circle_covers.contains_key(&key) {
-                            continue;
-                        }
-                        if let Some(url) = sim.cover_url.clone() {
-                            let c = conn.clone();
-                            tasks.push(Task::perform(
-                                async move {
-                                    let api = CoreClient::new(c);
-                                    let cov = match api.fetch_url_bytes(&url).await {
-                                        Some(b) => tokio::task::spawn_blocking(move || {
-                                            covers::process_circle_cover_bytes(&b)
-                                        })
-                                        .await
-                                        .ok(),
-                                        None => None,
-                                    };
-                                    (key, cov)
-                                },
-                                |(id, cov)| Message::CircleCoverLoaded(id, cov),
-                            ));
-                        }
                     }
                 }
                 self.artist_page = page;
@@ -2274,6 +2348,10 @@ impl VortexApp {
             }
             Message::ToggleArtistShowAll => {
                 self.artist_show_all = !self.artist_show_all;
+                if self.artist_show_all {
+                    let tracks = self.artist_page.tracks.clone();
+                    return self.prefetch_covers(&tracks);
+                }
                 Task::none()
             }
             Message::ArtistBannerLoaded(bkey, res) => {
@@ -2491,7 +2569,7 @@ impl VortexApp {
             }
             Message::EntityCoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.entity_covers.len() >= 32 {
+                    if self.entity_covers.len() >= 96 {
                         if let Some(k) = self.entity_covers.keys().next().cloned() {
                             self.entity_covers.remove(&k);
                         }
@@ -2857,7 +2935,7 @@ impl VortexApp {
             }
             Message::CoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.cover_cache.len() >= 48 {
+                    if self.cover_cache.len() >= 160 {
                         let cur_id = self.current_track().map(|t| t.id.clone());
                         if let Some(k) = self
                             .cover_cache
@@ -2874,11 +2952,13 @@ impl VortexApp {
                     if self.current_track().map(|t| t.id.as_str()) == Some(id.as_str()) {
                         self.current_cover = Some(c.handle);
                     }
+                } else {
+                    self.cover_requested.remove(&id);
                 }
                 Task::none()
             }
             Message::BatchCoverLoaded(id, cov) => {
-                if self.cover_cache.len() >= 48 {
+                if self.cover_cache.len() >= 160 {
                     let cur_id = self.current_track().map(|t| t.id.clone());
                     if let Some(k) = self
                         .cover_cache
@@ -3946,7 +4026,7 @@ impl VortexApp {
                 self.profile_creating = false;
                 self.show_profile_gate = true;
                 self.profile_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
-                Task::none()
+                self.prefetch_profile_avatars()
             }
             Message::ToggleProfileManage => {
                 self.profile_manage_mode = !self.profile_manage_mode;
@@ -3954,16 +4034,42 @@ impl VortexApp {
             }
             Message::StartCreateProfile => {
                 self.profile_creating = true;
+                self.profile_editing_id = None;
                 self.profile_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
                 self.profile_name_draft.clear();
+                self.profile_avatar_url_draft = None;
+                self.profile_avatar_artist_draft = None;
+                self.profile_artist_query.clear();
+                self.profile_artist_hits.clear();
+                self.profile_artist_searching = false;
                 let idx = self.config.profiles.len() % profiles::PROFILE_SWATCHES.len();
                 self.profile_color_draft = profiles::PROFILE_SWATCHES[idx];
                 Task::none()
             }
+            Message::StartEditProfile(pid) => {
+                if let Some(prof) = self.config.profiles.iter().find(|pr| pr.id == pid).cloned() {
+                    self.profile_creating = true;
+                    self.profile_editing_id = Some(prof.id);
+                    self.profile_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
+                    self.profile_name_draft = prof.name;
+                    self.profile_color_draft = prof.color_rgb;
+                    self.profile_avatar_url_draft = prof.avatar_url;
+                    self.profile_avatar_artist_draft = prof.avatar_artist;
+                    self.profile_artist_query.clear();
+                    self.profile_artist_hits.clear();
+                    self.profile_artist_searching = false;
+                    return self.prefetch_profile_avatars();
+                }
+                Task::none()
+            }
             Message::CancelCreateProfile => {
                 self.profile_creating = false;
+                self.profile_editing_id = None;
                 self.profile_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
                 self.profile_name_draft.clear();
+                self.profile_artist_query.clear();
+                self.profile_artist_hits.clear();
+                self.profile_artist_searching = false;
                 Task::none()
             }
             Message::ProfileNameDraftChanged(s) => {
@@ -3974,11 +4080,115 @@ impl VortexApp {
                 self.profile_color_draft = rgb;
                 Task::none()
             }
+            Message::ProfileArtistQueryChanged(q) => {
+                self.profile_artist_query = q.chars().take(48).collect();
+                Task::none()
+            }
+            Message::SearchProfileArtist => {
+                let q = self.profile_artist_query.trim().to_string();
+                if q.len() < 2 {
+                    return Task::none();
+                }
+                let Some(conn) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                self.profile_artist_searching = true;
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(conn);
+                        api.search_artists_for_avatar(&q).await
+                    },
+                    Message::ProfileArtistHitsLoaded,
+                )
+            }
+            Message::ProfileArtistHitsLoaded(hits) => {
+                self.profile_artist_searching = false;
+                let mut tasks = Vec::new();
+                if let Some(conn) = self.core_conn.clone() {
+                    for h in &hits {
+                        if let Some(url) = h.cover_url.as_ref() {
+                            if !self.profile_avatars.contains_key(url) {
+                                let c = conn.clone();
+                                let u = url.clone();
+                                tasks.push(Task::perform(
+                                    async move {
+                                        let api = CoreClient::new(c);
+                                        let av = match api.fetch_url_bytes(&u).await {
+                                            Some(b) => tokio::task::spawn_blocking(move || {
+                                                covers::process_profile_avatar_bytes(&b)
+                                            })
+                                            .await
+                                            .ok()
+                                            .flatten(),
+                                            None => None,
+                                        };
+                                        (u, av)
+                                    },
+                                    |(u, av)| Message::ProfileAvatarLoaded(u, av),
+                                ));
+                            }
+                        }
+                    }
+                }
+                self.profile_artist_hits = hits;
+                Task::batch(tasks)
+            }
+            Message::PickProfileArtistAvatar(url, artist_name) => {
+                self.profile_avatar_url_draft = Some(url.clone());
+                self.profile_avatar_artist_draft = Some(artist_name);
+                if !self.profile_avatars.contains_key(&url) {
+                    if let Some(conn) = self.core_conn.clone() {
+                        return Task::perform(
+                            async move {
+                                let api = CoreClient::new(conn);
+                                let av = match api.fetch_url_bytes(&url).await {
+                                    Some(b) => tokio::task::spawn_blocking(move || {
+                                        covers::process_profile_avatar_bytes(&b)
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten(),
+                                    None => None,
+                                };
+                                (url, av)
+                            },
+                            |(u, av)| Message::ProfileAvatarLoaded(u, av),
+                        );
+                    }
+                }
+                Task::none()
+            }
+            Message::ClearProfileArtistAvatar => {
+                self.profile_avatar_url_draft = None;
+                self.profile_avatar_artist_draft = None;
+                Task::none()
+            }
+            Message::ProfileAvatarLoaded(url, av) => {
+                if let Some(a) = av {
+                    self.profile_avatars.insert(url, a);
+                }
+                Task::none()
+            }
             Message::SubmitCreateProfile => {
                 let name = self.profile_name_draft.trim().to_string();
                 if name.is_empty() {
                     return Task::none();
                 }
+                if let Some(eid) = self.profile_editing_id.take() {
+                    if let Some(prof) = self.config.profiles.iter_mut().find(|pr| pr.id == eid) {
+                        prof.name = name;
+                        prof.color_rgb = self.profile_color_draft;
+                        prof.avatar_url = self.profile_avatar_url_draft.take();
+                        prof.avatar_artist = self.profile_avatar_artist_draft.take();
+                    }
+                    self.config.save();
+                    self.profile_creating = false;
+                    self.profile_name_draft.clear();
+                    self.profile_artist_query.clear();
+                    self.profile_artist_hits.clear();
+                    return self.prefetch_profile_avatars();
+                }
+
                 self.config.snapshot_active_profile();
                 let new_id = format!(
                     "p-{}",
@@ -3991,6 +4201,8 @@ impl VortexApp {
                     id: new_id.clone(),
                     name,
                     color_rgb: self.profile_color_draft,
+                    avatar_url: self.profile_avatar_url_draft.take(),
+                    avatar_artist: self.profile_avatar_artist_draft.take(),
                     theme: self.config.theme,
                     mode: self.config.mode,
                     home_layout: self.config.home_layout,
@@ -4002,7 +4214,11 @@ impl VortexApp {
                 });
                 self.profile_creating = false;
                 self.profile_name_draft.clear();
-                self.update(Message::SelectProfile(new_id))
+                self.profile_artist_query.clear();
+                self.profile_artist_hits.clear();
+                let pf = self.prefetch_profile_avatars();
+                let sel = self.update(Message::SelectProfile(new_id));
+                Task::batch([pf, sel])
             }
             Message::DeleteProfile(pid) => {
                 if let Some(c) = &self.core_conn {
@@ -4212,14 +4428,15 @@ impl VortexApp {
                     self.aurora_tint.a = 0.0;
                 }
 
-                // Silky 60 FPS exponential smooth scroll animation (Chromium/macOS feel!)
+                // Silky frame-rate-independent smooth scroll animation (zero backward tug-of-war!)
                 let mut extra_task = if self.scroll_animating {
                     let diff = self.scroll_target_y - self.scroll_current_y;
-                    if diff.abs() < 0.65 {
+                    if diff.abs() < 0.75 {
                         self.scroll_current_y = self.scroll_target_y;
                         self.scroll_animating = false;
                     } else {
-                        self.scroll_current_y += diff * 0.21;
+                        let k = 1.0 - (-18.0_f32 * dt_s).exp();
+                        self.scroll_current_y += diff * k.clamp(0.08, 0.45);
                     }
                     scrollable::scroll_to(
                         MAIN_SCROLL_ID.clone(),

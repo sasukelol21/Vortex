@@ -171,6 +171,10 @@ pub struct UserProfile {
     pub name: String,
     #[serde(default = "default_profile_color")]
     pub color_rgb: [u8; 3],
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub avatar_artist: Option<String>,
     #[serde(default = "default_theme_id")]
     pub theme: ThemeId,
     #[serde(default = "default_theme_mode")]

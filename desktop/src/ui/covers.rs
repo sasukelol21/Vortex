@@ -54,6 +54,58 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
     }
 }
 
+/// Profile avatar pair:
+/// - `tile`: 192x192 with silky anti-aliased 30px rounded corners (matches 26/164 profile gate tile)
+/// - `circle`: 192x192 circular avatar for the 24x24 top-bar switcher & artist picker chips
+#[derive(Debug, Clone)]
+pub struct ProcessedProfileAvatar {
+    pub tile: image::Handle,
+    pub circle: image::Handle,
+}
+
+pub fn process_profile_avatar_bytes(raw: &[u8]) -> Option<ProcessedProfileAvatar> {
+    let dyn_img = ::image::load_from_memory(raw).ok()?;
+    let rgba = dyn_img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let side = w.min(h);
+    let ox = (w - side) / 2;
+    let oy = (h - side) / 2;
+    let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
+    let target = 192u32;
+    let sq = if side != target {
+        ::image::imageops::resize(&cropped, target, target, ::image::imageops::FilterType::Triangle)
+    } else {
+        cropped
+    };
+
+    let mut tile_img = sq.clone();
+    round_corners_aa(&mut tile_img, 30.0);
+
+    let mut circle_img = sq;
+    let half = target as f32 * 0.5;
+    let r = half - 1.0;
+    for y in 0..target {
+        for x in 0..target {
+            let dx = (x as f32 + 0.5) - half;
+            let dy = (y as f32 + 0.5) - half;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > r - 1.0 {
+                let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+                let px = circle_img.get_pixel_mut(x, y);
+                px[3] = ((px[3] as f32) * cov).round() as u8;
+            }
+        }
+    }
+
+    Some(ProcessedProfileAvatar {
+        tile: image::Handle::from_rgba(target, target, tile_img.into_raw()),
+        circle: image::Handle::from_rgba(target, target, circle_img.into_raw()),
+    })
+}
+
 /// Center-cropped 256x256 circular avatar with smooth anti-aliased alpha edge
 /// (used for Artist avatars in "Más como ...", "Artistas similares", and Search).
 pub fn process_circle_cover_bytes(raw: &[u8]) -> ProcessedCover {

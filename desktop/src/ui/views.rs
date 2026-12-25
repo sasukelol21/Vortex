@@ -225,7 +225,16 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .unwrap_or([0xA7, 0x7B, 0xFF]);
     let prof_col = Color::from_rgb8(pr_r, pr_g, pr_b);
 
-    let profile_btn = button(
+    let prof_avatar_elem: Element<'a, Message> = if let Some(av) = active_profile
+        .and_then(|pr| pr.avatar_url.as_deref())
+        .and_then(|u| app.profile_avatars.get(u))
+    {
+        iced::widget::image(av.circle.clone())
+            .width(24)
+            .height(24)
+            .content_fit(iced::ContentFit::Cover)
+            .into()
+    } else {
         container(txt_bold(prof_initial).size(11).color(Color::from_rgb8(0x0E, 0x08, 0x18)))
             .width(24)
             .height(24)
@@ -239,13 +248,16 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
                     radius: 12.0.into(),
                 },
                 ..Default::default()
-            }),
-    )
-    .width(30)
-    .height(30)
-    .padding(3)
-    .style(ghost_icon_style(p, false, 15.0))
-    .on_press(Message::OpenProfileGate);
+            })
+            .into()
+    };
+
+    let profile_btn = button(prof_avatar_elem)
+        .width(30)
+        .height(30)
+        .padding(3)
+        .style(ghost_icon_style(p, false, 15.0))
+        .on_press(Message::OpenProfileGate);
 
     let right_controls = container(
         row![

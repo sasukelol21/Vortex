@@ -1355,7 +1355,39 @@ impl CoreClient {
         tracks
     }
 
+    pub async fn search_artists_for_avatar(&self, query: &str) -> Vec<SearchEntity> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let visitor = self.fetch_youtube_visitor_data().await;
+        const ARTISTS_PARAMS: &str = "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D";
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for params in [Some(ARTISTS_PARAMS), None] {
+            if let Ok(v) = self.ytm_search_raw(trimmed, params, visitor.as_deref()).await {
+                let (top, ents) = parse_ytm_entities(&v);
+                for ent in top.into_iter().chain(ents.into_iter()) {
+                    if ent.kind == SearchEntityKind::Artist
+                        && ent.cover_url.is_some()
+                        && seen.insert(ent.title.to_lowercase())
+                    {
+                        out.push(ent);
+                        if out.len() >= 6 {
+                            return out;
+                        }
+                    }
+                }
+            }
+            if out.len() >= 4 {
+                break;
+            }
+        }
+        out
+    }
+
     pub async fn fetch_url_bytes(&self, url: &str) -> Option<Vec<u8>> {
+        static IMG_SEM: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
         if url.starts_with("http://") || url.starts_with("https://") {
             let cache_path = img_cache_path(&self.conn, url);
             if let Ok(cached) = tokio::fs::read(&cache_path).await {
@@ -1363,7 +1395,21 @@ impl CoreClient {
                     return Some(cached);
                 }
             }
-            let resp = self.http.get(url).send().await.ok()?;
+            let sem = IMG_SEM
+                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(10)))
+                .clone();
+            let _permit = sem.acquire_owned().await.ok()?;
+            let resp = self
+                .http
+                .get(url)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                )
+                .header("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.8")
+                .send()
+                .await
+                .ok()?;
             if resp.status().is_success() {
                 let bytes = resp.bytes().await.ok()?.to_vec();
                 if bytes.len() > 64 {
