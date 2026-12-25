@@ -1,0 +1,537 @@
+package com.vortex.music.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vortex.music.model.Playlist
+import com.vortex.music.model.TrackItem
+import com.vortex.music.player.VortexPlayerController
+import com.vortex.music.player.VortexUiState
+import com.vortex.music.ui.components.CoverArt
+import com.vortex.music.ui.components.TrackRowItem
+import com.vortex.music.ui.theme.VortexPalette
+
+@Composable
+fun LibraryScreen(
+    state: VortexUiState,
+    controller: VortexPlayerController,
+    palette: VortexPalette,
+    onTrackMenu: (TrackItem, String?) -> Unit,
+    onRequestAudioPermission: () -> Unit,
+    showCreateDialogExternal: Boolean,
+    onDismissCreateDialogExternal: () -> Unit,
+    bottomInsetPadding: Dp,
+) {
+    var tab by remember { mutableIntStateOf(0) } // 0=Me gusta, 1=Playlists, 2=Local
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showCreateLocal by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+
+    val selectedPlaylist = state.playlists.find { it.id == selectedPlaylistId }
+
+    if (showImportDialog) {
+        var urlDraft by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!state.importing) showImportDialog = false },
+            containerColor = palette.popover,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
+            title = { Text("Importar desde Spotify / YouTube", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Pega el enlace público de una playlist, álbum o canción de Spotify (o una playlist de YouTube).",
+                        fontSize = 12.5.sp,
+                        color = palette.ink3,
+                    )
+                    OutlinedTextField(
+                        value = urlDraft,
+                        onValueChange = { urlDraft = it },
+                        placeholder = { Text("https://open.spotify.com/playlist/…") },
+                        singleLine = true,
+                        enabled = !state.importing,
+                    )
+                    if (state.importing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = palette.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                state.importProgressText ?: "Importando…",
+                                color = palette.accent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.importing && urlDraft.isNotBlank(),
+                    onClick = {
+                        controller.importFromUrl(urlDraft)
+                        tab = 1 // Jump to Playlists tab to see imported playlist
+                        showImportDialog = false
+                    },
+                ) {
+                    Text("Importar", color = palette.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text("Cerrar", color = palette.ink3)
+                }
+            },
+        )
+    }
+
+    if (showCreateLocal || showCreateDialogExternal) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = {
+                showCreateLocal = false
+                onDismissCreateDialogExternal()
+            },
+            containerColor = palette.popover,
+            titleContentColor = palette.ink,
+            title = { Text("Nueva playlist", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text("Nombre de la playlist…") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) controller.createPlaylist(name)
+                    showCreateLocal = false
+                    onDismissCreateDialogExternal()
+                }) {
+                    Text("Crear", color = palette.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCreateLocal = false
+                    onDismissCreateDialogExternal()
+                }) {
+                    Text("Cancelar", color = palette.ink3)
+                }
+            },
+        )
+    }
+
+    if (selectedPlaylist != null) {
+        PlaylistDetailView(
+            playlist = selectedPlaylist,
+            state = state,
+            controller = controller,
+            palette = palette,
+            onBack = { selectedPlaylistId = null },
+            onDelete = {
+                controller.deletePlaylist(selectedPlaylist.id)
+                selectedPlaylistId = null
+            },
+            onTrackMenu = { tr -> onTrackMenu(tr, selectedPlaylist.id) },
+            bottomInsetPadding = bottomInsetPadding,
+        )
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Biblioteca", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        onRequestAudioPermission()
+                        controller.refreshLocalMusic()
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Escanear local", tint = palette.ink2, modifier = Modifier.size(20.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.raised.copy(alpha = 0.9f))
+                        .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                        .clickable { showImportDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Download, null, tint = palette.accent, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Importar", color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.accent)
+                        .clickable { showCreateLocal = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Add, null, tint = Color(0xFF0E0818), modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Playlist", color = Color(0xFF0E0818), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Live Spotify / YouTube import progress banner
+        if (state.importing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.accent.copy(alpha = 0.20f))
+                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = palette.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = state.importProgressText ?: "Importando playlist…",
+                    color = palette.ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        // Tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "Me gusta (${state.likedTracks.size})",
+                "Playlists (${state.playlists.size})",
+                "Local (${state.localTracks.size})",
+            ).forEachIndexed { idx, lbl ->
+                val sel = tab == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (sel) palette.accent else palette.raised.copy(alpha = 0.72f))
+                        .clickable { tab = idx }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        lbl,
+                        color = if (sel) Color(0xFF0E0818) else palette.ink2,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomInsetPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            when (tab) {
+                0 -> {
+                    if (state.likedTracks.isEmpty()) {
+                        item {
+                            EmptyLibraryCard(
+                                icon = Icons.Rounded.Favorite,
+                                text = "Tus canciones con Me gusta aparecerán aquí",
+                                palette = palette,
+                            )
+                        }
+                    } else {
+                        itemsIndexed(state.likedTracks) { idx, tr ->
+                            TrackRowItem(
+                                track = tr,
+                                palette = palette,
+                                isCurrent = state.currentTrack?.id == tr.id,
+                                onClick = { controller.playFromList(state.likedTracks, idx) },
+                                onMoreClick = { onTrackMenu(tr, null) },
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                    }
+                }
+
+                1 -> {
+                    if (state.playlists.isEmpty()) {
+                        item {
+                            EmptyLibraryCard(
+                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                text = "Crea tu primera playlist tocando «+ Playlist» arriba",
+                                palette = palette,
+                            )
+                        }
+                    } else {
+                        items(state.playlists) { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.raised.copy(alpha = 0.72f))
+                                    .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                                    .clickable { selectedPlaylistId = pl.id }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CoverArt(
+                                    url = pl.tracks.firstOrNull()?.bestCoverUrl(),
+                                    palette = palette,
+                                    size = 54.dp,
+                                    radius = 12.dp,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pl.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${pl.tracks.size} canciones", color = palette.ink3, fontSize = 12.sp)
+                                }
+                                IconButton(onClick = {
+                                    if (pl.tracks.isNotEmpty()) controller.playFromList(pl.tracks, 0)
+                                }) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = palette.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    if (state.localTracks.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(palette.raised.copy(alpha = 0.7f))
+                                    .clickable {
+                                        onRequestAudioPermission()
+                                        controller.refreshLocalMusic()
+                                    }
+                                    .padding(22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(Icons.Rounded.Folder, null, tint = palette.accent, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text("Música del teléfono", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Toca aquí para conceder permiso de audio y cargar tus MP3 / FLAC / M4A locales.",
+                                    color = palette.ink3,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(state.localTracks) { idx, tr ->
+                            TrackRowItem(
+                                track = tr,
+                                palette = palette,
+                                isCurrent = state.currentTrack?.id == tr.id,
+                                onClick = { controller.playFromList(state.localTracks, idx) },
+                                onMoreClick = { onTrackMenu(tr, null) },
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistDetailView(
+    playlist: Playlist,
+    state: VortexUiState,
+    controller: VortexPlayerController,
+    palette: VortexPalette,
+    onBack: () -> Unit,
+    onDelete: () -> Unit,
+    onTrackMenu: (TrackItem) -> Unit,
+    bottomInsetPadding: Dp,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomInsetPadding),
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver", tint = palette.ink)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar", tint = palette.ink3)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CoverArt(
+                    url = playlist.tracks.firstOrNull()?.bestCoverUrl(),
+                    palette = palette,
+                    size = 160.dp,
+                    radius = 20.dp,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(playlist.title, color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("${playlist.tracks.size} canciones", color = palette.ink3, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.accent)
+                            .clickable(enabled = playlist.tracks.isNotEmpty()) {
+                                controller.playFromList(playlist.tracks, 0)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reproducir", color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.raised)
+                            .clickable(enabled = playlist.tracks.isNotEmpty()) {
+                                controller.playShuffled(playlist.tracks)
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, null, tint = palette.ink)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Aleatorio", color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        itemsIndexed(playlist.tracks) { idx, tr ->
+            TrackRowItem(
+                track = tr,
+                palette = palette,
+                isCurrent = state.currentTrack?.id == tr.id,
+                onClick = { controller.playFromList(playlist.tracks, idx) },
+                onMoreClick = { onTrackMenu(tr) },
+                modifier = Modifier.padding(horizontal = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    palette: VortexPalette,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(20.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.raised.copy(alpha = 0.65f))
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = palette.ink3, modifier = Modifier.size(34.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(text, color = palette.ink2, fontSize = 13.5.sp)
+    }
+}

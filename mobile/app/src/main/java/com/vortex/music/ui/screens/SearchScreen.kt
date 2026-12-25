@@ -1,0 +1,369 @@
+package com.vortex.music.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vortex.music.model.SearchEntity
+import com.vortex.music.model.SearchEntityKind
+import com.vortex.music.model.TrackItem
+import com.vortex.music.player.VortexPlayerController
+import com.vortex.music.player.VortexUiState
+import com.vortex.music.ui.components.CoverArt
+import com.vortex.music.ui.components.TrackRowItem
+import com.vortex.music.ui.theme.VortexPalette
+
+@Composable
+fun SearchScreen(
+    state: VortexUiState,
+    controller: VortexPlayerController,
+    palette: VortexPalette,
+    onTrackMenu: (TrackItem) -> Unit,
+    onOpenArtist: (String?, String, String?) -> Unit,
+    onOpenAlbum: (String, String, String?) -> Unit,
+    bottomInsetPadding: Dp,
+) {
+    var filterTab by remember { mutableIntStateOf(0) } // 0=Todo, 1=Canciones, 2=Artistas, 3=Álbumes
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Floating Search Input Pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.raised.copy(alpha = 0.85f))
+                .border(1.dp, palette.rim, RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (state.searchQuery.isEmpty()) {
+                    Text(
+                        "Busca canciones, artistas o pega enlace…",
+                        color = palette.ink3,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = state.searchQuery,
+                    onValueChange = { controller.onSearchQueryChanged(it) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = palette.ink, fontSize = 14.5.sp),
+                    cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { controller.submitSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (state.searchQuery.isNotEmpty()) {
+                IconButton(
+                    onClick = { controller.onSearchQueryChanged("") },
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Limpiar", tint = palette.ink3, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // Filter chips when query active
+        if (state.searchQuery.trim().length >= 2) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("Todo", "Canciones", "Artistas", "Álbumes").forEachIndexed { idx, label ->
+                    val sel = filterTab == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) palette.accent else palette.raised.copy(alpha = 0.7f))
+                            .clickable { filterTab = idx }
+                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            label,
+                            color = if (sel) Color(0xFF0E0818) else palette.ink2,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.searching) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = palette.accent)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = bottomInsetPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.searchQuery.trim().length < 2) {
+                if (state.recentSearches.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Búsquedas recientes",
+                            color = palette.ink2,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                        )
+                    }
+                    items(state.recentSearches) { recent ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { controller.submitSearch(recent) }
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.History, null, tint = palette.ink3, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(recent, color = palette.ink, fontSize = 14.sp)
+                        }
+                    }
+                } else {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(36.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Busca en YouTube Music o pega un enlace de canción / vortex://share",
+                                color = palette.ink3,
+                                fontSize = 13.5.sp,
+                            )
+                        }
+                    }
+                }
+            } else {
+                val bundle = state.searchBundle
+
+                // Top Entity card
+                if (filterTab == 0 && bundle.topEntity != null) {
+                    val top = bundle.topEntity
+                    item {
+                        EntityHeroCard(
+                            entity = top,
+                            palette = palette,
+                            onClick = {
+                                if (top.kind == SearchEntityKind.Artist) {
+                                    onOpenArtist(top.id, top.title, top.coverUrl)
+                                } else {
+                                    onOpenAlbum(top.id, top.title, top.coverUrl)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                // Artists horizontal shelf
+                if ((filterTab == 0 || filterTab == 2) && bundle.artists.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Artistas",
+                            color = palette.ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(bundle.artists) { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(96.dp)
+                                        .clickable { onOpenArtist(artist.id, artist.title, artist.coverUrl) },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    CoverArt(
+                                        url = artist.coverUrl,
+                                        palette = palette,
+                                        size = 86.dp,
+                                        radius = 43.dp,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        artist.title,
+                                        color = palette.ink,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Albums horizontal shelf
+                if ((filterTab == 0 || filterTab == 3) && bundle.albums.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Álbumes",
+                            color = palette.ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(bundle.albums) { album ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(124.dp)
+                                        .clickable { onOpenAlbum(album.id, album.title, album.coverUrl) },
+                                ) {
+                                    CoverArt(url = album.coverUrl, palette = palette, size = 124.dp, radius = 14.dp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        album.title,
+                                        color = palette.ink,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        album.subtitle,
+                                        color = palette.ink3,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Songs list
+                if ((filterTab == 0 || filterTab == 1) && bundle.songs.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Canciones",
+                            color = palette.ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                        )
+                    }
+                    itemsIndexed(bundle.songs) { idx, song ->
+                        TrackRowItem(
+                            track = song,
+                            palette = palette,
+                            isCurrent = state.currentTrack?.id == song.id,
+                            onClick = { controller.playFromList(bundle.songs, idx) },
+                            onMoreClick = { onTrackMenu(song) },
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntityHeroCard(
+    entity: SearchEntity,
+    palette: VortexPalette,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.raised.copy(alpha = 0.75f))
+            .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val radius = if (entity.kind == SearchEntityKind.Artist) 32.dp else 12.dp
+        CoverArt(url = entity.coverUrl, palette = palette, size = 64.dp, radius = radius)
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Mejor resultado", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                entity.title,
+                color = palette.ink,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                entity.subtitle,
+                color = palette.ink3,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

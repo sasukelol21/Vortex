@@ -1,0 +1,25 @@
+# Rust / Desktop
+desktop/target/
+desktop/installer/payload.zip
+desktop/installer/*.res
+**/*.rs.bk
+*.pdb
+
+# Android / Mobile
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+mobile/.idea/
+mobile/local.properties
+*.iml
+*.jks
+*.keystore
+
+# Release binaries (upload via GitHub Releases)
+*.exe
+*.apk
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

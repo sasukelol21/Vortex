@@ -1,0 +1,922 @@
+package com.vortex.music.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.vortex.music.data.InnertubeClient
+import com.vortex.music.data.LocalMusicScanner
+import com.vortex.music.data.SpotifyImporter
+import com.vortex.music.data.VortexStore
+import com.vortex.music.model.AlbumPage
+import com.vortex.music.model.AppSettings
+import com.vortex.music.model.ArtistPage
+import com.vortex.music.model.LyricLine
+import com.vortex.music.model.MOBILE_EQ_PRESETS
+import com.vortex.music.model.PersistedState
+import com.vortex.music.model.Playlist
+import com.vortex.music.model.ProfileIndex
+import com.vortex.music.model.RepeatMode
+import com.vortex.music.model.SearchBundle
+import com.vortex.music.model.ShareLinkCodec
+import com.vortex.music.model.StatsData
+import com.vortex.music.model.ThemeMode
+import com.vortex.music.model.TrackItem
+import com.vortex.music.model.TrackSource
+import com.vortex.music.model.UserProfile
+import com.vortex.music.model.VortexThemeId
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+import kotlin.random.Random
+
+data class VortexUiState(
+    val profiles: List<UserProfile> = emptyList(),
+    val activeProfileId: String? = null,
+    val askProfileOnLaunch: Boolean = true,
+    val showProfileGate: Boolean = true,
+    val settings: AppSettings = AppSettings(),
+    val queue: List<TrackItem> = emptyList(),
+    val queueIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isLoadingTrack: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val lyrics: List<LyricLine> = emptyList(),
+    val lyricsLoading: Boolean = false,
+    val discoverTracks: List<TrackItem> = emptyList(),
+    val discoverLoading: Boolean = false,
+    val localTracks: List<TrackItem> = emptyList(),
+    val likedTracks: List<TrackItem> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val history: List<TrackItem> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val stats: StatsData = StatsData(),
+    val searchQuery: String = "",
+    val searchBundle: SearchBundle = SearchBundle(),
+    val searching: Boolean = false,
+    val activeArtist: ArtistPage? = null,
+    val artistLoading: Boolean = false,
+    val activeAlbum: AlbumPage? = null,
+    val albumLoading: Boolean = false,
+    val sleepRemainingSec: Long? = null,
+    val importing: Boolean = false,
+    val importProgressText: String? = null,
+    val toast: String? = null,
+) {
+    val currentTrack: TrackItem?
+        get() = queue.getOrNull(queueIndex)
+
+    val activeProfile: UserProfile?
+        get() = profiles.find { it.id == activeProfileId }
+
+    fun isLiked(trackId: String): Boolean = likedTracks.any { it.id == trackId }
+}
+
+class VortexPlayerController(private val appContext: Context) {
+    private val errorHandler = CoroutineExceptionHandler { _, err ->
+        _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+        showToast("Error: ${err.localizedMessage ?: err.javaClass.simpleName}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
+    private val store = VortexStore(appContext)
+    private val api = InnertubeClient()
+    private val importer = SpotifyImporter(api)
+
+    private val _state = MutableStateFlow(VortexUiState())
+    val state: StateFlow<VortexUiState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+    private var playJob: Job? = null
+    private var searchJob: Job? = null
+    private var sleepDeadlineMs: Long? = null
+    private var lastTickAtMs: Long = System.currentTimeMillis()
+    private var unsavedListenedMs: Long = 0L
+    private var toastJob: Job? = null
+    private var consecutiveErrors: Int = 0
+
+    init {
+        VortexPlaybackService.onSkipNext = { nextTrack() }
+        VortexPlaybackService.onSkipPrevious = { prevTrack() }
+        scope.launch {
+            val idx = store.loadIndex()
+            val activeId = idx.activeProfileId?.takeIf { id -> idx.profiles.any { it.id == id } }
+                ?: idx.profiles.firstOrNull()?.id
+            val saved = if (activeId != null) {
+                store.loadProfile(activeId, migrateLegacyIfMissing = true)
+            } else {
+                PersistedState()
+            }
+            _state.update {
+                it.copy(
+                    profiles = idx.profiles,
+                    activeProfileId = activeId,
+                    askProfileOnLaunch = idx.askOnLaunch,
+                    showProfileGate = idx.askOnLaunch || idx.profiles.isEmpty(),
+                    settings = saved.settings,
+                    likedTracks = saved.likedTracks,
+                    playlists = saved.playlists,
+                    history = saved.history,
+                    recentSearches = saved.recentSearches,
+                    stats = saved.stats,
+                )
+            }
+            connectMediaSession()
+            refreshLocalMusic()
+            loadDiscoverIfNeeded()
+            startTicker()
+        }
+    }
+
+    private suspend fun connectMediaSession() {
+        try {
+            val token = SessionToken(appContext, ComponentName(appContext, VortexPlaybackService::class.java))
+            val ctrl = MediaController.Builder(appContext, token).buildAsync().await()
+            ctrl.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    _state.update { it.copy(isPlaying = isPlaying) }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        onTrackEnded()
+                    } else if (playbackState == Player.STATE_READY) {
+                        consecutiveErrors = 0
+                        val dur = ctrl.duration.takeIf { it > 0L }
+                        _state.update { s ->
+                            s.copy(
+                                isLoadingTrack = false,
+                                durationMs = dur ?: s.durationMs,
+                            )
+                        }
+                        val cfg = _state.value.settings
+                        VortexPlaybackService.applyEqualizer(cfg.eqEnabled, cfg.eqBands)
+                        VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                    consecutiveErrors += 1
+                    if (consecutiveErrors <= 2 && _state.value.queue.size > 1) {
+                        showToast("No se pudo reproducir — saltando a la siguiente…")
+                        nextTrack()
+                    } else {
+                        consecutiveErrors = 0
+                        showToast("Sin conexión o pista no disponible")
+                    }
+                }
+            })
+            controller = ctrl
+        } catch (_: Throwable) {
+            showToast("Iniciando motor de audio…")
+        }
+    }
+
+    private fun startTicker() {
+        scope.launch {
+            while (isActive) {
+                delay(400L)
+                val now = System.currentTimeMillis()
+                val dt = (now - lastTickAtMs).coerceIn(0L, 2000L)
+                lastTickAtMs = now
+
+                val ctrl = controller
+                val pos = ctrl?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+                val dur = ctrl?.duration?.takeIf { it > 0L } ?: _state.value.durationMs
+                val playing = ctrl?.isPlaying == true
+
+                val sleepRem = sleepDeadlineMs?.let { dl ->
+                    val rem = ((dl - now) / 1000L).coerceAtLeast(0L)
+                    if (rem == 0L) {
+                        sleepDeadlineMs = null
+                        ctrl?.pause()
+                        showToast("Temporizador finalizado — música pausada")
+                        null
+                    } else rem
+                }
+
+                if (playing) {
+                    unsavedListenedMs += dt
+                    if (unsavedListenedMs >= 5_000L) {
+                        val add = unsavedListenedMs
+                        unsavedListenedMs = 0L
+                        _state.update { s ->
+                            s.copy(stats = s.stats.copy(totalListenedMs = s.stats.totalListenedMs + add))
+                        }
+                        persistAsync()
+                    }
+                }
+
+                _state.update { s ->
+                    s.copy(
+                        positionMs = pos,
+                        durationMs = if (dur > 0L) dur else s.durationMs,
+                        isPlaying = playing,
+                        sleepRemainingSec = sleepRem,
+                    )
+                }
+            }
+        }
+    }
+
+    fun showToast(msg: String) {
+        _state.update { it.copy(toast = msg) }
+        toastJob?.cancel()
+        toastJob = scope.launch {
+            delay(3200L)
+            _state.update { it.copy(toast = null) }
+        }
+    }
+
+    private fun persistAsync() {
+        val s = _state.value
+        val pid = s.activeProfileId ?: return
+        val snapshot = PersistedState(
+            settings = s.settings,
+            likedTracks = s.likedTracks,
+            playlists = s.playlists,
+            history = s.history.take(80),
+            recentSearches = s.recentSearches.take(15),
+            stats = s.stats,
+        )
+        scope.launch { store.saveProfile(pid, snapshot) }
+    }
+
+    private fun persistIndexAsync() {
+        val s = _state.value
+        val idx = ProfileIndex(
+            profiles = s.profiles,
+            activeProfileId = s.activeProfileId,
+            askOnLaunch = s.askProfileOnLaunch,
+        )
+        scope.launch { store.saveIndex(idx) }
+    }
+
+    fun selectProfile(profileId: String) {
+        val target = _state.value.profiles.find { it.id == profileId } ?: return
+        val switching = _state.value.activeProfileId != profileId
+        if (switching) {
+            persistAsync()
+            controller?.pause()
+        }
+        scope.launch {
+            val loaded = store.loadProfile(profileId, migrateLegacyIfMissing = false)
+            _state.update {
+                it.copy(
+                    activeProfileId = profileId,
+                    showProfileGate = false,
+                    settings = loaded.settings,
+                    likedTracks = loaded.likedTracks,
+                    playlists = loaded.playlists,
+                    history = loaded.history,
+                    recentSearches = loaded.recentSearches,
+                    stats = loaded.stats,
+                    queue = if (switching) emptyList() else it.queue,
+                    queueIndex = if (switching) -1 else it.queueIndex,
+                    isPlaying = if (switching) false else it.isPlaying,
+                )
+            }
+            persistIndexAsync()
+            VortexPlaybackService.applySpeedPitch(loaded.settings.speed, loaded.settings.pitch)
+            VortexPlaybackService.applyEqualizer(loaded.settings.eqEnabled, loaded.settings.eqBands)
+            showToast("Perfil activo: ${target.name}")
+        }
+    }
+
+    fun createProfile(name: String, colorHex: Long) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val wasEmpty = _state.value.profiles.isEmpty()
+        val newProfile = UserProfile(
+            id = UUID.randomUUID().toString(),
+            name = clean,
+            colorHex = colorHex,
+        )
+        _state.update { it.copy(profiles = it.profiles + newProfile) }
+        persistIndexAsync()
+        scope.launch {
+            if (wasEmpty) {
+                // Migrate any existing pre-profile playlists/likes into the user's very first created profile!
+                store.loadProfile(newProfile.id, migrateLegacyIfMissing = true)
+            }
+            selectProfile(newProfile.id)
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        val cur = _state.value.profiles
+        val nextList = cur.filterNot { it.id == profileId }
+        val nextActive = if (_state.value.activeProfileId == profileId) {
+            nextList.firstOrNull()?.id
+        } else {
+            _state.value.activeProfileId
+        }
+        _state.update {
+            it.copy(
+                profiles = nextList,
+                activeProfileId = nextActive,
+                showProfileGate = if (nextList.isEmpty()) true else it.showProfileGate,
+            )
+        }
+        persistIndexAsync()
+        scope.launch { store.deleteProfileFile(profileId) }
+        showToast("Perfil eliminado")
+    }
+
+    fun openProfileGate() {
+        persistAsync()
+        _state.update { it.copy(showProfileGate = true) }
+    }
+
+    fun toggleAskProfileOnLaunch() {
+        _state.update { it.copy(askProfileOnLaunch = !it.askProfileOnLaunch) }
+        persistIndexAsync()
+    }
+
+    fun refreshLocalMusic() {
+        scope.launch {
+            val found = LocalMusicScanner.scan(appContext)
+            _state.update { it.copy(localTracks = found) }
+        }
+    }
+
+    fun loadDiscoverIfNeeded(force: Boolean = false) {
+        if (!force && _state.value.discoverTracks.isNotEmpty()) return
+        scope.launch {
+            _state.update { it.copy(discoverLoading = true) }
+            val tracks = api.fetchDiscoverTracks()
+            _state.update { it.copy(discoverTracks = tracks, discoverLoading = false) }
+        }
+    }
+
+    fun playFromList(tracks: List<TrackItem>, index: Int) {
+        if (tracks.isEmpty() || index !in tracks.indices) return
+        consecutiveErrors = 0
+        _state.update {
+            it.copy(
+                queue = tracks,
+                queueIndex = index,
+                positionMs = 0L,
+                durationMs = tracks[index].durationMs,
+            )
+        }
+        startCurrentTrack()
+    }
+
+    fun playShuffled(tracks: List<TrackItem>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        _state.update { it.copy(settings = it.settings.copy(shuffle = true)) }
+        persistAsync()
+        playFromList(shuffled, 0)
+    }
+
+    fun playQueueIndex(index: Int) {
+        val q = _state.value.queue
+        if (index !in q.indices) return
+        _state.update { it.copy(queueIndex = index, positionMs = 0L, durationMs = q[index].durationMs) }
+        startCurrentTrack()
+    }
+
+    fun playNext(track: TrackItem) {
+        val s = _state.value
+        if (s.queue.isEmpty() || s.queueIndex < 0) {
+            playFromList(listOf(track), 0)
+            return
+        }
+        val nextList = s.queue.toMutableList()
+        nextList.add((s.queueIndex + 1).coerceAtMost(nextList.size), track)
+        _state.update { it.copy(queue = nextList) }
+        showToast("«${track.title}» sonará a continuación")
+    }
+
+    fun enqueue(track: TrackItem) {
+        val s = _state.value
+        if (s.queue.isEmpty() || s.queueIndex < 0) {
+            playFromList(listOf(track), 0)
+            return
+        }
+        _state.update { it.copy(queue = it.queue + track) }
+        showToast("«${track.title}» añadida a la cola")
+    }
+
+    fun removeFromQueue(index: Int) {
+        val s = _state.value
+        if (index !in s.queue.indices || index == s.queueIndex) return
+        val next = s.queue.toMutableList().apply { removeAt(index) }
+        val newIdx = if (index < s.queueIndex) s.queueIndex - 1 else s.queueIndex
+        _state.update { it.copy(queue = next, queueIndex = newIdx) }
+    }
+
+    private fun startCurrentTrack() {
+        val track = _state.value.currentTrack ?: return
+        playJob?.cancel()
+        playJob = scope.launch {
+            _state.update {
+                it.copy(
+                    isLoadingTrack = true,
+                    positionMs = 0L,
+                    durationMs = track.durationMs,
+                    lyrics = emptyList(),
+                    lyricsLoading = true,
+                )
+            }
+
+            // Record history & stats immediately
+            _state.update { s ->
+                val newHist = (listOf(track) + s.history.filterNot { it.id == track.id }).take(80)
+                val byArtist = s.stats.playsByArtist.toMutableMap().apply {
+                    put(track.artist, (get(track.artist) ?: 0) + 1)
+                }
+                val byTrack = s.stats.playsByTrack.toMutableMap().apply {
+                    put(track.title, (get(track.title) ?: 0) + 1)
+                }
+                s.copy(
+                    history = newHist,
+                    stats = s.stats.copy(
+                        totalPlays = s.stats.totalPlays + 1,
+                        playsByArtist = byArtist,
+                        playsByTrack = byTrack,
+                    ),
+                )
+            }
+            persistAsync()
+
+            // Load synced lyrics in parallel!
+            launch {
+                val lines = api.fetchLyrics(track)
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(lyrics = lines, lyricsLoading = false) }
+                }
+            }
+
+            // Ensure MediaController is ready
+            if (controller == null) connectMediaSession()
+            val ctrl = controller
+            if (ctrl == null) {
+                _state.update { it.copy(isLoadingTrack = false) }
+                showToast("No se pudo conectar al servicio de audio")
+                return@launch
+            }
+
+            val mediaUri: Uri?
+            var resolvedDur: Long? = null
+
+            if (track.source == TrackSource.Local && !track.localUri.isNullOrBlank()) {
+                mediaUri = Uri.parse(track.localUri)
+            } else {
+                val stream = api.resolveAudioStream(track.id)
+                if (stream == null) {
+                    _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                    showToast("No se encontró flujo de audio para «${track.title}»")
+                    return@launch
+                }
+                VortexPlaybackService.currentUserAgent = stream.userAgent
+                mediaUri = Uri.parse(stream.url)
+                resolvedDur = stream.durationMs
+            }
+
+            if (_state.value.currentTrack?.id != track.id) return@launch
+
+            val meta = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album.ifBlank { "Vortex" })
+                .apply {
+                    track.bestCoverUrl()?.let { setArtworkUri(Uri.parse(it)) }
+                }
+                .build()
+
+            val item = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(mediaUri)
+                .setMediaMetadata(meta)
+                .build()
+
+            try {
+                ctrl.setMediaItem(item)
+                ctrl.prepare()
+                ctrl.play()
+
+                val cfg = _state.value.settings
+                VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
+                if (cfg.eqEnabled) {
+                    VortexPlaybackService.applyEqualizer(true, cfg.eqBands)
+                }
+
+                _state.update { s ->
+                    s.copy(
+                        isLoadingTrack = false,
+                        isPlaying = true,
+                        durationMs = resolvedDur ?: s.durationMs,
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                showToast("Error al reproducir: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                return@launch
+            }
+
+            // Silently prefetch NEXT YouTube track in queue for instant skips!
+            val nextIdx = _state.value.queueIndex + 1
+            val nextTrack = _state.value.queue.getOrNull(nextIdx)
+            if (nextTrack != null && nextTrack.source == TrackSource.YouTube) {
+                launch { api.resolveAudioStream(nextTrack.id) }
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val ctrl = controller ?: return
+        val s = _state.value
+        if (s.currentTrack == null) {
+            val pool = (s.history + s.likedTracks + s.discoverTracks + s.localTracks).distinctBy { it.id }
+            if (pool.isNotEmpty()) playFromList(pool, 0)
+            return
+        }
+        if (ctrl.isPlaying) {
+            ctrl.pause()
+        } else {
+            if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
+                startCurrentTrack()
+            } else {
+                ctrl.play()
+            }
+        }
+    }
+
+    fun seekTo(ms: Long) {
+        val clamped = ms.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+    }
+
+    private fun onTrackEnded() {
+        val s = _state.value
+        if (s.settings.repeat == RepeatMode.One) {
+            seekTo(0L)
+            controller?.play()
+            return
+        }
+        nextTrack()
+    }
+
+    fun nextTrack() {
+        val s = _state.value
+        if (s.queue.isEmpty()) return
+        val next = when {
+            s.settings.shuffle && s.queue.size > 1 -> {
+                var pick = Random.nextInt(s.queue.size)
+                if (pick == s.queueIndex) pick = (pick + 1) % s.queue.size
+                pick
+            }
+            s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
+            s.settings.repeat == RepeatMode.All -> 0
+            else -> -1
+        }
+        if (next >= 0) {
+            _state.update { it.copy(queueIndex = next) }
+            startCurrentTrack()
+        } else {
+            controller?.pause()
+            _state.update { it.copy(isPlaying = false) }
+        }
+    }
+
+    fun prevTrack() {
+        if (_state.value.positionMs > 3500L) {
+            seekTo(0L)
+            return
+        }
+        val prev = _state.value.queueIndex - 1
+        if (prev >= 0) {
+            _state.update { it.copy(queueIndex = prev) }
+            startCurrentTrack()
+        } else {
+            seekTo(0L)
+        }
+    }
+
+    fun toggleShuffle() {
+        _state.update { it.copy(settings = it.settings.copy(shuffle = !it.settings.shuffle)) }
+        persistAsync()
+    }
+
+    fun cycleRepeat() {
+        val next = when (_state.value.settings.repeat) {
+            RepeatMode.Off -> RepeatMode.All
+            RepeatMode.All -> RepeatMode.One
+            RepeatMode.One -> RepeatMode.Off
+        }
+        _state.update { it.copy(settings = it.settings.copy(repeat = next)) }
+        persistAsync()
+    }
+
+    fun toggleLike(track: TrackItem) {
+        _state.update { s ->
+            val exists = s.likedTracks.any { it.id == track.id }
+            val updated = if (exists) {
+                s.likedTracks.filterNot { it.id == track.id }
+            } else {
+                listOf(track) + s.likedTracks
+            }
+            s.copy(likedTracks = updated)
+        }
+        persistAsync()
+    }
+
+    // ---- Playlists ----
+
+    fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val pl = Playlist(id = UUID.randomUUID().toString(), title = clean)
+        _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+        persistAsync()
+        showToast("Playlist «$clean» creada")
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        _state.update { it.copy(playlists = it.playlists.filterNot { p -> p.id == playlistId }) }
+        persistAsync()
+        showToast("Playlist eliminada")
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: TrackItem) {
+        var addedTitle = ""
+        _state.update { s ->
+            val updated = s.playlists.map { p ->
+                if (p.id == playlistId) {
+                    addedTitle = p.title
+                    if (p.tracks.any { it.id == track.id }) p else p.copy(tracks = p.tracks + track)
+                } else p
+            }
+            s.copy(playlists = updated)
+        }
+        persistAsync()
+        if (addedTitle.isNotEmpty()) showToast("Añadida a «$addedTitle»")
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        _state.update { s ->
+            val updated = s.playlists.map { p ->
+                if (p.id == playlistId) p.copy(tracks = p.tracks.filterNot { it.id == trackId }) else p
+            }
+            s.copy(playlists = updated)
+        }
+        persistAsync()
+    }
+
+    // ---- Search, Artist, Album & Share links ----
+
+    fun onSearchQueryChanged(q: String) {
+        _state.update { it.copy(searchQuery = q) }
+        val trimmed = q.trim()
+        if (trimmed.startsWith("vortex://share") || trimmed.startsWith("nuvo://share")) {
+            handleDeepLink(trimmed)
+            return
+        }
+        if (importer.looksLikeImportableUrl(trimmed)) {
+            _state.update { it.copy(searchQuery = "") }
+            importFromUrl(trimmed)
+            return
+        }
+        api.extractYouTubeVideoId(trimmed)?.let { vid ->
+            val tr = TrackItem(
+                id = vid,
+                title = "Canción de YouTube ($vid)",
+                artist = "Enlace directo",
+                source = TrackSource.YouTube,
+                coverUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+            )
+            playFromList(listOf(tr), 0)
+            _state.update { it.copy(searchQuery = "") }
+            return
+        }
+
+        searchJob?.cancel()
+        if (trimmed.length < 2) {
+            _state.update { it.copy(searching = false, searchBundle = SearchBundle()) }
+            return
+        }
+        searchJob = scope.launch {
+            delay(300L)
+            submitSearch(trimmed)
+        }
+    }
+
+    fun submitSearch(rawQuery: String = _state.value.searchQuery) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            _state.update { s ->
+                val rec = (listOf(q) + s.recentSearches.filterNot { it.equals(q, true) }).take(12)
+                s.copy(searching = true, searchQuery = q, recentSearches = rec)
+            }
+            persistAsync()
+
+            val bundle = api.search(q)
+            val localMatches = _state.value.localTracks.filter {
+                it.title.contains(q, true) || it.artist.contains(q, true)
+            }
+            _state.update {
+                it.copy(
+                    searching = false,
+                    searchBundle = bundle.copy(songs = (localMatches.take(4) + bundle.songs).distinctBy { t -> t.id }),
+                )
+            }
+        }
+    }
+
+    fun openArtist(artistId: String?, name: String, coverUrl: String?) {
+        scope.launch {
+            _state.update {
+                it.copy(
+                    artistLoading = true,
+                    activeArtist = ArtistPage(
+                        id = artistId.orEmpty(),
+                        name = name,
+                        coverUrl = coverUrl,
+                        bannerUrl = coverUrl,
+                    ),
+                )
+            }
+            val page = api.fetchArtistPage(artistId, name, coverUrl)
+            _state.update { it.copy(activeArtist = page, artistLoading = false) }
+        }
+    }
+
+    fun openAlbum(browseId: String, title: String, coverUrl: String?) {
+        scope.launch {
+            _state.update {
+                it.copy(
+                    albumLoading = true,
+                    activeAlbum = AlbumPage(id = browseId, title = title, coverUrl = coverUrl),
+                )
+            }
+            val page = api.fetchAlbumOrPlaylist(browseId, title, coverUrl)
+            _state.update { it.copy(activeAlbum = page, albumLoading = false) }
+        }
+    }
+
+    fun importFromUrl(rawUrl: String) {
+        if (_state.value.importing) {
+            showToast("Ya hay una importación en curso…")
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(importing = true, importProgressText = "Leyendo enlace…") }
+            val result = importer.importUrl(rawUrl) { done, total, label ->
+                val text = if (total > 0) {
+                    "Importando «$label» ($done / $total)…"
+                } else {
+                    label
+                }
+                _state.update { it.copy(importProgressText = text) }
+            }
+            _state.update { it.copy(importing = false, importProgressText = null) }
+
+            result.onSuccess { imp ->
+                if (imp.isSingleTrack && imp.tracks.isNotEmpty()) {
+                    showToast("Reproduciendo «${imp.tracks.first().title}» desde Spotify")
+                    playFromList(imp.tracks, 0)
+                } else {
+                    val pl = Playlist(
+                        id = UUID.randomUUID().toString(),
+                        title = imp.title,
+                        tracks = imp.tracks,
+                    )
+                    _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+                    persistAsync()
+                    showToast("Playlist «${imp.title}» importada (${imp.tracks.size} canciones)")
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo importar el enlace")
+            }
+        }
+    }
+
+    fun handleDeepLink(rawUrl: String): Boolean {
+        val decoded = ShareLinkCodec.decodeShareLink(rawUrl)
+        if (!decoded.isNullOrEmpty()) {
+            showToast("Enlace compartido abierto (${decoded.size} pista${if (decoded.size == 1) "" else "s"})")
+            playFromList(decoded, 0)
+            return true
+        }
+        if (importer.looksLikeImportableUrl(rawUrl)) {
+            importFromUrl(rawUrl)
+            return true
+        }
+        return false
+    }
+
+    // ---- Sound & Settings ----
+
+    fun setTheme(themeId: VortexThemeId) {
+        _state.update { it.copy(settings = it.settings.copy(themeId = themeId)) }
+        persistAsync()
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _state.update { it.copy(settings = it.settings.copy(themeMode = mode)) }
+        persistAsync()
+    }
+
+    fun toggleAurora() {
+        _state.update { it.copy(settings = it.settings.copy(auroraEnabled = !it.settings.auroraEnabled)) }
+        persistAsync()
+    }
+
+    fun setSpeed(speed: Float) {
+        val clean = speed.coerceIn(0.5f, 2.0f)
+        _state.update { it.copy(settings = it.settings.copy(speed = clean)) }
+        VortexPlaybackService.applySpeedPitch(clean, _state.value.settings.pitch)
+        persistAsync()
+    }
+
+    fun setPitch(pitch: Float) {
+        val clean = pitch.coerceIn(0.5f, 2.0f)
+        _state.update { it.copy(settings = it.settings.copy(pitch = clean)) }
+        VortexPlaybackService.applySpeedPitch(_state.value.settings.speed, clean)
+        persistAsync()
+    }
+
+    fun toggleEq() {
+        val next = !_state.value.settings.eqEnabled
+        _state.update { it.copy(settings = it.settings.copy(eqEnabled = next)) }
+        VortexPlaybackService.applyEqualizer(next, _state.value.settings.eqBands)
+        persistAsync()
+    }
+
+    fun applyEqPreset(name: String) {
+        val preset = MOBILE_EQ_PRESETS.find { it.name == name } ?: return
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(
+                    eqEnabled = name != "Plano",
+                    eqPreset = preset.name,
+                    eqBands = preset.bandsDb,
+                )
+            )
+        }
+        VortexPlaybackService.applyEqualizer(name != "Plano", preset.bandsDb)
+        persistAsync()
+    }
+
+    fun setEqBand(index: Int, db: Float) {
+        val bands = _state.value.settings.eqBands.toMutableList()
+        while (bands.size < 5) bands.add(0f)
+        if (index !in bands.indices) return
+        bands[index] = db.coerceIn(-12f, 12f)
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(
+                    eqEnabled = true,
+                    eqPreset = "Personalizado",
+                    eqBands = bands,
+                )
+            )
+        }
+        VortexPlaybackService.applyEqualizer(true, bands)
+        persistAsync()
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        sleepDeadlineMs = minutes?.let { System.currentTimeMillis() + it * 60_000L }
+        _state.update { it.copy(sleepRemainingSec = minutes?.times(60L)) }
+        showToast(if (minutes == null) "Temporizador cancelado" else "Temporizador: $minutes min")
+    }
+
+    fun clearCache() {
+        api.clearCache()
+        showToast("Caché de audio y letras limpiada")
+    }
+
+    fun release() {
+        VortexPlaybackService.onSkipNext = null
+        VortexPlaybackService.onSkipPrevious = null
+        persistAsync()
+        controller?.release()
+        controller = null
+        scope.cancel()
+    }
+}

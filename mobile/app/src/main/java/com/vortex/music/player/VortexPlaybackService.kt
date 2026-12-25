@@ -1,0 +1,226 @@
+package com.vortex.music.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.vortex.music.MainActivity
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/**
+ * Native AndroidX Media3 background playback service with:
+ * - Full 3-button lock-screen & notification controls (Previous | Play/Pause | Next) + Bluetooth skip
+ * - Auto-pause when headphones disconnect (`handleAudioBecomingNoisy`)
+ * - Immediate stop & notification removal when the user swipes Vortex away from Recent Apps
+ * - Lazy native Android Equalizer attached to ExoPlayer's audioSessionId
+ */
+class VortexPlaybackService : MediaSessionService() {
+
+    private var mediaSession: MediaSession? = null
+    private var player: ExoPlayer? = null
+    private var equalizer: Equalizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    companion object {
+        @Volatile
+        private var instance: VortexPlaybackService? = null
+
+        @Volatile
+        var onSkipNext: (() -> Unit)? = null
+
+        @Volatile
+        var onSkipPrevious: (() -> Unit)? = null
+
+        @Volatile
+        var currentUserAgent: String =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+        fun applyEqualizer(enabled: Boolean, bandsDb: List<Float>) {
+            instance?.updateEqualizer(enabled, bandsDb)
+        }
+
+        fun applySpeedPitch(speed: Float, pitch: Float) {
+            try {
+                instance?.player?.playbackParameters = PlaybackParameters(
+                    speed.coerceIn(0.5f, 2.0f),
+                    pitch.coerceIn(0.5f, 2.0f),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+
+        val okHttp = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        val dataSourceFactory = VortexChunkedDataSource.Factory(
+            context = this,
+            okHttp = okHttp,
+            userAgentProvider = { currentUserAgent },
+        )
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        player = exo
+
+        // Wrap ExoPlayer so Android Media Notification & Lock Screen ALWAYS render
+        // Previous | Play/Pause | Next in the exact centered 3-button layout,
+        // and route hardware/lock-screen skip actions straight into Vortex's queue!
+        val sessionPlayer = object : ForwardingPlayer(exo) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .addAll(
+                        Player.COMMAND_SEEK_TO_PREVIOUS,
+                        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_NEXT,
+                        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    )
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = true
+            override fun hasPreviousMediaItem(): Boolean = true
+
+            override fun seekToNext() {
+                mainHandler.post { onSkipNext?.invoke() }
+            }
+
+            override fun seekToNextMediaItem() {
+                mainHandler.post { onSkipNext?.invoke() }
+            }
+
+            override fun seekToPrevious() {
+                mainHandler.post { onSkipPrevious?.invoke() }
+            }
+
+            override fun seekToPreviousMediaItem() {
+                mainHandler.post { onSkipPrevious?.invoke() }
+            }
+        }
+
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingActivity = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
+            .setSessionActivity(pendingActivity)
+            .build()
+    }
+
+    private fun initEqualizer(sessionId: Int) {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        try {
+            equalizer?.release()
+            equalizer = Equalizer(0, sessionId)
+        } catch (_: Throwable) {
+            equalizer = null
+        }
+    }
+
+    private fun updateEqualizer(enabled: Boolean, bandsDb: List<Float>) {
+        if (!enabled && equalizer == null) return
+        if (equalizer == null) {
+            player?.audioSessionId?.let { initEqualizer(it) }
+        }
+        val eq = equalizer ?: return
+        try {
+            eq.enabled = enabled
+            if (!enabled) return
+            val count = eq.numberOfBands.toInt().coerceAtLeast(1)
+            val range = eq.bandLevelRange
+            val minMb = range[0].toInt()
+            val maxMb = range[1].toInt()
+            for (i in 0 until count) {
+                val srcIdx = if (count == 1) 0 else (i * (bandsDb.size - 1)) / (count - 1)
+                val db = bandsDb.getOrElse(srcIdx) { 0f }.coerceIn(-12f, 12f)
+                val mb = (db * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
+                eq.setBandLevel(i.toShort(), mb)
+            }
+        } catch (_: Throwable) {
+            // Some devices restrict AudioEffect when idle
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    /**
+     * Spotify-style swipe-to-close behavior:
+     * Swiping Vortex out of Recent Apps immediately stops playback and clears the media notification,
+     * while simply minimizing/locking the phone continues background playback normally.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        try {
+            player?.run {
+                pause()
+                stop()
+                clearMediaItems()
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        instance = null
+        try {
+            equalizer?.release()
+        } catch (_: Throwable) {
+        }
+        equalizer = null
+        mediaSession?.release()
+        mediaSession = null
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+}

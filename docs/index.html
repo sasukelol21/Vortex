@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vortex — Reproductor de música</title>
+  <link rel="icon" type="image/png" href="vortex-icon.png" />
+  <style>
+    :root {
+      --bg: #0c0816;
+      --surface: rgba(24, 17, 42, 0.72);
+      --surface-solid: #171029;
+      --ink: #f4f1ff;
+      --ink-2: #beb5d6;
+      --ink-3: #877ca3;
+      --accent: #a77bff;
+      --accent-2: #6366f1;
+      --rim: rgba(255, 255, 255, 0.10);
+      --on-accent: #0d0818;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      overflow-x: hidden;
+      line-height: 1.55;
+      transition: background 0.4s ease;
+    }
+
+    .aurora {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        radial-gradient(60% 50% at 20% 15%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
+        radial-gradient(55% 45% at 82% 28%, color-mix(in srgb, var(--accent-2) 22%, transparent), transparent 70%),
+        radial-gradient(50% 45% at 50% 85%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 72%);
+      filter: blur(28px);
+      animation: drift 16s ease-in-out infinite alternate;
+    }
+
+    @keyframes drift {
+      0% { transform: translate3d(0, 0, 0) scale(1); }
+      100% { transform: translate3d(1.5%, -2%, 0) scale(1.05); }
+    }
+
+    .wrap {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 22px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 22px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    nav a {
+      color: var(--ink-2);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 0.18s ease;
+    }
+
+    nav a:hover { color: var(--ink); }
+
+    .hero {
+      text-align: center;
+      padding: 64px 0 54px;
+    }
+
+    .hero-icon {
+      width: 88px;
+      height: 88px;
+      border-radius: 26px;
+      margin: 0 auto 22px;
+      display: block;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+    }
+
+    .hero h1 {
+      font-size: clamp(36px, 6vw, 56px);
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1.08;
+      margin-bottom: 16px;
+    }
+
+    .hero p {
+      max-width: 580px;
+      margin: 0 auto 30px;
+      color: var(--ink-2);
+      font-size: 16.5px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 22px;
+      border-radius: 16px;
+      font-size: 14.5px;
+      font-weight: 650;
+      text-decoration: none;
+      transition: transform 0.16s ease, opacity 0.16s ease, background 0.18s ease;
+    }
+
+    .btn:hover { transform: translateY(-2px); }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--on-accent);
+      box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 32%, transparent);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--rim);
+      backdrop-filter: blur(12px);
+    }
+
+    .meta-note {
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+
+    .meta-note a { color: var(--accent); text-decoration: none; }
+
+    .section {
+      padding: 40px 0;
+    }
+
+    .section-title {
+      font-size: 24px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      color: var(--ink-3);
+      font-size: 14.5px;
+      margin-bottom: 22px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--rim);
+      border-radius: 22px;
+      padding: 24px;
+      backdrop-filter: blur(14px);
+    }
+
+    .card-badge {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      padding: 4px 10px;
+      border-radius: 99px;
+      margin-bottom: 12px;
+    }
+
+    .card h3 {
+      font-size: 19px;
+      margin-bottom: 10px;
+    }
+
+    .card ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--ink-2);
+      font-size: 14px;
+    }
+
+    .card li::before {
+      content: "• ";
+      color: var(--accent);
+      font-weight: bold;
+    }
+
+    .themes-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .theme-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--rim);
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+    }
+
+    .theme-chip:hover {
+      color: var(--ink);
+      transform: translateY(-1px);
+    }
+
+    .theme-chip.active {
+      border-color: var(--accent);
+      color: var(--ink);
+    }
+
+    .swatch {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+    }
+
+    .install-steps {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .install-steps p {
+      font-size: 14px;
+      color: var(--ink-2);
+      margin-top: 8px;
+    }
+
+    footer {
+      border-top: 1px solid var(--rim);
+      margin-top: 48px;
+      padding: 26px 0 40px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+
+    footer a {
+      color: var(--ink-2);
+      text-decoration: none;
+    }
+
+    footer a:hover { color: var(--ink); }
+
+    @media (max-width: 720px) {
+      .grid-2, .install-steps { grid-template-columns: 1fr; }
+      nav { gap: 14px; }
+      .hero { padding: 44px 0 36px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="aurora"></div>
+
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#">
+        <img src="vortex-icon.png" alt="Vortex" />
+        <span>Vortex</span>
+      </a>
+      <nav>
+        <a href="#funciones">Funciones</a>
+        <a href="#temas">Temas</a>
+        <a href="#instalar">Instalar</a>
+        <a href="https://github.com/sasukelol21/Vortex">GitHub</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <img class="hero-icon" src="vortex-icon.png" alt="Logo de Vortex" />
+      <h1>Tu música, ligera y sin anuncios.</h1>
+      <p>
+        Reproductor nativo para Windows y Android con perfiles, letras sincronizadas,
+        ecualizador en tiempo real e importación directa desde Spotify.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.0.0.exe">
+          Descargar para Windows (.exe)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.0.7.apk">
+          Descargar para Android (.apk)
+        </a>
+      </div>
+      <div class="meta-note">
+        Windows 10/11 (x64) · Android 8.0+ · <a href="https://github.com/sasukelol21/Vortex/releases">Ver todas las versiones</a>
+      </div>
+    </section>
+
+    <section id="funciones" class="section">
+      <h2 class="section-title">PC y Móvil</h2>
+      <p class="section-sub">Misma filosofía en ambos dispositivos: consumo bajo, arranque rápido y sin depender de navegadores embebidos.</p>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="card-badge">Windows · Rust</span>
+          <h3>Vortex Desktop</h3>
+          <ul>
+            <li>Escrito en Rust con interfaz nativa acelerada por GPU (~50–80 MB de RAM).</li>
+            <li>Perfiles al abrir la app con tema, diseño de inicio y ecualizador propios.</li>
+            <li>EQ de 10 bandas, velocidad, tono, reverb, sonido 4D/8D/16D y temporizador.</li>
+            <li>Integración con Windows SMTC (Wallpaper Engine y teclas multimedia) y Notch flotante.</li>
+            <li>Importa playlists de Spotify, YouTube, SoundCloud y música local.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <span class="card-badge">Android · Kotlin</span>
+          <h3>Vortex Mobile</h3>
+          <ul>
+            <li>App nativa en Kotlin + Jetpack Compose + Media3 (ExoPlayer).</li>
+            <li>Perfiles independientes con playlists, Me gusta, historial y estadísticas.</li>
+            <li>Reproducción en segundo plano con controles en pantalla de bloqueo y Bluetooth.</li>
+            <li>Importación de Spotify pegando enlace o desde <em>Compartir → Vortex</em>.</li>
+            <li>Letras sincronizadas, música local del móvil y enlaces compartidos <code>vortex://</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="temas" class="section">
+      <h2 class="section-title">Prueba los temas morados</h2>
+      <p class="section-sub">Toca cualquiera para cambiar el color de esta página en vivo.</p>
+      <div class="themes-bar" id="themeBar"></div>
+    </section>
+
+    <section id="instalar" class="section">
+      <h2 class="section-title">Cómo instalar</h2>
+      <p class="section-sub">Sin cuentas obligatorias ni configuraciones raras.</p>
+      <div class="install-steps">
+        <div class="card">
+          <h3>En Windows</h3>
+          <p>
+            Ejecuta <strong>Vortex-Setup-1.0.0.exe</strong>. Instala en tu carpeta de usuario,
+            crea el acceso directo y queda listo en unos segundos. Al abrirlo por primera vez
+            solo tienes que crear tu perfil.
+          </p>
+        </div>
+        <div class="card">
+          <h3>En Android</h3>
+          <p>
+            Descarga <strong>Vortex-Mobile-1.0.7.apk</strong>, ábrelo desde <em>Descargas</em>
+            y permite instalar apps desde esa fuente. Si salta Play Protect, toca
+            <em>Más detalles → Instalar de todas formas</em>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Hecho por <strong>sasukelol21</strong></span>
+      <span>
+        <a href="https://github.com/sasukelol21/Vortex">Código fuente</a> ·
+        <a href="https://github.com/sasukelol21/Vortex/blob/main/LICENSE">Licencia AGPL-3.0 (PC)</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    const themes = [
+      { name: "Violeta", bg: "#0c0816", accent: "#a77bff", accent2: "#6366f1" },
+      { name: "Terciopelo", bg: "#11091f", accent: "#b388ff", accent2: "#7c3aed" },
+      { name: "Lavanda", bg: "#0e0b1a", accent: "#c4b5fd", accent2: "#818cf8" },
+      { name: "Orquídea", bg: "#15091b", accent: "#e879f9", accent2: "#f472b6" },
+      { name: "Ciruela", bg: "#140818", accent: "#d946ef", accent2: "#a855f7" },
+      { name: "Nebulosa", bg: "#090c1d", accent: "#818cf8", accent2: "#38bdf8" },
+      { name: "Amatista", bg: "#0f071a", accent: "#9333ea", accent2: "#c084fc" },
+      { name: "Obsidiana", bg: "#07050c", accent: "#c084fc", accent2: "#6366f1" },
+    ];
+
+    const bar = document.getElementById("themeBar");
+    themes.forEach((t, idx) => {
+      const btn = document.createElement("button");
+      btn.className = "theme-chip" + (idx === 0 ? " active" : "");
+      btn.innerHTML = `<span class="swatch" style="background:${t.accent}"></span>${t.name}`;
+      btn.addEventListener("click", () => {
+        document.documentElement.style.setProperty("--bg", t.bg);
+        document.documentElement.style.setProperty("--accent", t.accent);
+        document.documentElement.style.setProperty("--accent-2", t.accent2);
+        bar.querySelectorAll(".theme-chip").forEach((el) => el.classList.remove("active"));
+        btn.classList.add("active");
+      });
+      bar.appendChild(btn);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,463 @@
+package com.vortex.music
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vortex.music.model.ShareLinkCodec
+import com.vortex.music.model.ThemeMode
+import com.vortex.music.model.TrackItem
+import com.vortex.music.player.VortexPlayerController
+import com.vortex.music.ui.components.AddToPlaylistDialog
+import com.vortex.music.ui.components.FullPlayerOverlay
+import com.vortex.music.ui.components.MiniPlayerBar
+import com.vortex.music.ui.components.TrackOptionsSheet
+import com.vortex.music.ui.screens.AlbumDetailScreen
+import com.vortex.music.ui.screens.ArtistDetailScreen
+import com.vortex.music.ui.screens.HomeScreen
+import com.vortex.music.ui.screens.LibraryScreen
+import com.vortex.music.ui.screens.ProfilePickerScreen
+import com.vortex.music.ui.screens.SearchScreen
+import com.vortex.music.ui.screens.SettingsScreen
+import com.vortex.music.ui.theme.AuroraBackdrop
+import com.vortex.music.ui.theme.VortexPalette
+import com.vortex.music.ui.theme.paletteFor
+
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    Home("Inicio", Icons.Rounded.Home),
+    Search("Buscar", Icons.Rounded.Search),
+    Library("Biblioteca", Icons.Rounded.LibraryMusic),
+    Settings("Ajustes", Icons.Rounded.Settings),
+}
+
+private enum class DetailScreen {
+    None,
+    Artist,
+    Album,
+}
+
+class MainActivity : ComponentActivity() {
+    private lateinit var controller: VortexPlayerController
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        controller.refreshLocalMusic()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+
+        controller = VortexPlayerController(applicationContext)
+        handleIncomingIntent(intent)
+        requestInitialPermissions()
+
+        setContent {
+            VortexMobileRoot(
+                controller = controller,
+                onRequestAudioPermission = { requestAudioPermission() },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val text = intent.dataString
+            ?: if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
+        if (!text.isNullOrBlank()) {
+            controller.handleDeepLink(text)
+        }
+    }
+
+    private fun requestInitialPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun requestAudioPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        permissionLauncher.launch(arrayOf(perm))
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        controller.release()
+    }
+}
+
+@Composable
+private fun VortexMobileRoot(
+    controller: VortexPlayerController,
+    onRequestAudioPermission: () -> Unit,
+) {
+    val state by controller.state.collectAsState()
+    val palette = remember(state.settings.themeId, state.settings.themeMode) {
+        paletteFor(state.settings.themeId, state.settings.themeMode)
+    }
+    val colorScheme = if (state.settings.themeMode == ThemeMode.Light) {
+        lightColorScheme(primary = palette.accent, background = palette.deep, surface = palette.raised)
+    } else {
+        darkColorScheme(primary = palette.accent, background = palette.deep, surface = palette.raised)
+    }
+
+    var currentTab by remember { mutableStateOf(MainTab.Home) }
+    var detailScreen by remember { mutableStateOf(DetailScreen.None) }
+    var playerExpanded by remember { mutableStateOf(false) }
+    var menuTrack by remember { mutableStateOf<Pair<TrackItem, String?>?>(null) }
+    var playlistPickerTrack by remember { mutableStateOf<TrackItem?>(null) }
+    var createPlaylistFromPicker by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    BackHandler(enabled = playerExpanded || detailScreen != DetailScreen.None) {
+        when {
+            playerExpanded -> playerExpanded = false
+            detailScreen != DetailScreen.None -> detailScreen = DetailScreen.None
+        }
+    }
+
+    val bottomInsetPadding = if (state.currentTrack != null) 168.dp else 98.dp
+
+    MaterialTheme(colorScheme = colorScheme) {
+        AnimatedContent(
+            targetState = state.showProfileGate,
+            transitionSpec = {
+                (fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.96f)) togetherWith
+                    (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 1.03f))
+            },
+            label = "profile_gate_transition",
+        ) { showGate ->
+            if (showGate) {
+                ProfilePickerScreen(
+                    profiles = state.profiles,
+                    activeProfileId = state.activeProfileId,
+                    previewCovers = (state.likedTracks + state.history).mapNotNull { it.bestCoverUrl() }.distinct().take(4),
+                    palette = palette,
+                    auroraEnabled = state.settings.auroraEnabled,
+                    onSelectProfile = { controller.selectProfile(it) },
+                    onCreateProfile = { name, color -> controller.createProfile(name, color) },
+                    onDeleteProfile = { controller.deleteProfile(it) },
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+            AuroraBackdrop(palette = palette, enabled = state.settings.auroraEnabled)
+
+            // Main screen viewport
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                when (detailScreen) {
+                    DetailScreen.Artist -> ArtistDetailScreen(
+                        state = state,
+                        controller = controller,
+                        palette = palette,
+                        onBack = { detailScreen = DetailScreen.None },
+                        onTrackMenu = { tr -> menuTrack = tr to null },
+                        onOpenAlbum = { id, title, cover ->
+                            controller.openAlbum(id, title, cover)
+                            detailScreen = DetailScreen.Album
+                        },
+                        bottomInsetPadding = bottomInsetPadding,
+                    )
+
+                    DetailScreen.Album -> AlbumDetailScreen(
+                        state = state,
+                        controller = controller,
+                        palette = palette,
+                        onBack = { detailScreen = DetailScreen.None },
+                        onTrackMenu = { tr -> menuTrack = tr to null },
+                        bottomInsetPadding = bottomInsetPadding,
+                    )
+
+                    DetailScreen.None -> when (currentTab) {
+                        MainTab.Home -> HomeScreen(
+                            state = state,
+                            controller = controller,
+                            palette = palette,
+                            onTrackMenu = { tr -> menuTrack = tr to null },
+                            onOpenSearch = { currentTab = MainTab.Search },
+                            bottomInsetPadding = bottomInsetPadding,
+                        )
+
+                        MainTab.Search -> SearchScreen(
+                            state = state,
+                            controller = controller,
+                            palette = palette,
+                            onTrackMenu = { tr -> menuTrack = tr to null },
+                            onOpenArtist = { id, name, cover ->
+                                controller.openArtist(id, name, cover)
+                                detailScreen = DetailScreen.Artist
+                            },
+                            onOpenAlbum = { id, title, cover ->
+                                controller.openAlbum(id, title, cover)
+                                detailScreen = DetailScreen.Album
+                            },
+                            bottomInsetPadding = bottomInsetPadding,
+                        )
+
+                        MainTab.Library -> LibraryScreen(
+                            state = state,
+                            controller = controller,
+                            palette = palette,
+                            onTrackMenu = { tr, pid -> menuTrack = tr to pid },
+                            onRequestAudioPermission = onRequestAudioPermission,
+                            showCreateDialogExternal = createPlaylistFromPicker,
+                            onDismissCreateDialogExternal = { createPlaylistFromPicker = false },
+                            bottomInsetPadding = bottomInsetPadding,
+                        )
+
+                        MainTab.Settings -> SettingsScreen(
+                            state = state,
+                            controller = controller,
+                            palette = palette,
+                            bottomInsetPadding = bottomInsetPadding,
+                        )
+                    }
+                }
+            }
+
+            // Floating Mini-Player + Glass Bottom Navigation Bar
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 8.dp),
+            ) {
+                if (state.currentTrack != null) {
+                    MiniPlayerBar(
+                        state = state,
+                        palette = palette,
+                        onExpand = { playerExpanded = true },
+                        onTogglePlay = { controller.togglePlayPause() },
+                        onNext = { controller.nextTrack() },
+                        onToggleLike = { state.currentTrack?.let { controller.toggleLike(it) } },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                FloatingBottomNav(
+                    currentTab = currentTab,
+                    palette = palette,
+                    onSelect = { tab ->
+                        currentTab = tab
+                        detailScreen = DetailScreen.None
+                    },
+                )
+            }
+
+            // Sleek Toast / Live Import notification pill
+            val bannerText = state.toast ?: state.importProgressText
+            AnimatedVisibility(
+                visible = bannerText != null,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+            ) {
+                bannerText?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.popover)
+                            .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(msg, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // Expandable Full-Screen Now Playing Sheet
+            AnimatedVisibility(
+                visible = playerExpanded && state.currentTrack != null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                FullPlayerOverlay(
+                    state = state,
+                    controller = controller,
+                    palette = palette,
+                    onClose = { playerExpanded = false },
+                    onOpenArtist = { id, name, cover ->
+                        controller.openArtist(id, name, cover)
+                        detailScreen = DetailScreen.Artist
+                    },
+                    onOpenPlaylistPicker = { tr -> playlistPickerTrack = tr },
+                )
+            }
+
+            // Track context options bottom sheet
+            menuTrack?.let { (track, playlistCtxId) ->
+                TrackOptionsSheet(
+                    track = track,
+                    liked = state.isLiked(track.id),
+                    palette = palette,
+                    onDismiss = { menuTrack = null },
+                    onPlayNext = { controller.playNext(track) },
+                    onEnqueue = { controller.enqueue(track) },
+                    onToggleLike = { controller.toggleLike(track) },
+                    onAddToPlaylist = { playlistPickerTrack = track },
+                    onGoToArtist = {
+                        controller.openArtist(track.artistId, track.artist, track.bestCoverUrl())
+                        detailScreen = DetailScreen.Artist
+                    },
+                    onShare = {
+                        val shareText = ShareLinkCodec.encodeTrackShare(track)
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Compartir con Vortex"))
+                    },
+                    onRemoveFromPlaylist = playlistCtxId?.let { pid ->
+                        { controller.removeTrackFromPlaylist(pid, track.id) }
+                    },
+                )
+            }
+
+            // Add-to-playlist picker dialog
+            playlistPickerTrack?.let { track ->
+                AddToPlaylistDialog(
+                    track = track,
+                    playlists = state.playlists,
+                    palette = palette,
+                    onDismiss = { playlistPickerTrack = null },
+                    onPick = { pid -> controller.addTrackToPlaylist(pid, track) },
+                    onCreateNew = {
+                        currentTab = MainTab.Library
+                        detailScreen = DetailScreen.None
+                        createPlaylistFromPicker = true
+                    },
+                )
+            }
+        }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBottomNav(
+    currentTab: MainTab,
+    palette: VortexPalette,
+    onSelect: (MainTab) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.popover)
+            .border(1.dp, palette.rim, RoundedCornerShape(22.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MainTab.entries.forEach { tab ->
+            val selected = currentTab == tab
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (selected) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
+                    .clickable { onSelect(tab) }
+                    .padding(vertical = 7.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.label,
+                    tint = if (selected) palette.accent else palette.ink3,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = tab.label,
+                    color = if (selected) palette.ink else palette.ink3,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}

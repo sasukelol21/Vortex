@@ -1,0 +1,383 @@
+package com.vortex.music.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.vortex.music.model.UserProfile
+import com.vortex.music.ui.theme.AuroraBackdrop
+import com.vortex.music.ui.theme.VortexPalette
+
+val PROFILE_COLORS = listOf(
+    0xFFA77BFFL,
+    0xFF818CF8L,
+    0xFFE879F9L,
+    0xFF34D399L,
+    0xFF38BDF8L,
+    0xFFFB7185L,
+    0xFFFBBF24L,
+    0xFFC084FCL,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProfilePickerScreen(
+    profiles: List<UserProfile>,
+    activeProfileId: String?,
+    previewCovers: List<String>,
+    palette: VortexPalette,
+    auroraEnabled: Boolean,
+    onSelectProfile: (String) -> Unit,
+    onCreateProfile: (name: String, colorHex: Long) -> Unit,
+    onDeleteProfile: (String) -> Unit,
+) {
+    var manageMode by remember { mutableStateOf(false) }
+    var showCreate by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    if (showCreate) {
+        var nameDraft by remember { mutableStateOf("") }
+        var pickedColor by remember { mutableLongStateOf(PROFILE_COLORS[profiles.size % PROFILE_COLORS.size]) }
+
+        AlertDialog(
+            onDismissRequest = { showCreate = false },
+            containerColor = palette.popover,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
+            title = { Text("Nuevo perfil", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val c = Color(pickedColor)
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(Brush.linearGradient(listOf(c, c.copy(alpha = 0.55f)))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = nameDraft.trim().firstOrNull()?.uppercase() ?: "V",
+                                color = Color(0xFF0E0818),
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { if (it.length <= 24) nameDraft = it },
+                        placeholder = { Text("Nombre del perfil…") },
+                        singleLine = true,
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PROFILE_COLORS.forEach { hex ->
+                            val sel = pickedColor == hex
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (sel) 2.5.dp else 0.dp,
+                                        color = if (sel) Color.White else Color.Transparent,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { pickedColor = hex }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = nameDraft.trim().isNotEmpty(),
+                    onClick = {
+                        onCreateProfile(nameDraft.trim(), pickedColor)
+                        showCreate = false
+                    },
+                ) {
+                    Text("Crear y entrar", color = palette.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreate = false }) {
+                    Text("Cancelar", color = palette.ink3)
+                }
+            },
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AuroraBackdrop(palette = palette, enabled = auroraEnabled)
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(340)) + scaleIn(tween(340), initialScale = 0.94f),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "¿Quién está escuchando?",
+                    color = palette.ink,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (profiles.isEmpty()) {
+                        "Crea tu primer perfil para empezar a escuchar"
+                    } else {
+                        "Elige un perfil para escuchar música"
+                    },
+                    color = palette.ink3,
+                    fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(34.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    profiles.forEach { profile ->
+                        val isActive = profile.id == activeProfileId
+                        val tint = Color(profile.colorHex)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(132.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .clickable {
+                                    if (!manageMode) onSelectProfile(profile.id)
+                                }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                ProfileQuadAvatar(
+                                    tint = tint,
+                                    initial = profile.name.trim().firstOrNull()?.uppercase() ?: "V",
+                                    covers = if (isActive) previewCovers else emptyList(),
+                                    palette = palette,
+                                    isActive = isActive,
+                                )
+                                if (manageMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(6.dp)
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFE11D48))
+                                            .clickable { onDeleteProfile(profile.id) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Close, "Eliminar", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = profile.name,
+                                color = palette.ink,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = if (isActive) "Escuchando ahora" else "Listo para escuchar",
+                                color = palette.ink3,
+                                fontSize = 11.5.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    // "+ Nuevo perfil" frosted glass tile
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(132.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { showCreate = true }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(124.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(palette.ink.copy(alpha = 0.14f))
+                                .border(1.dp, palette.ink.copy(alpha = 0.14f), RoundedCornerShape(24.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Nuevo perfil",
+                                tint = palette.ink.copy(alpha = 0.85f),
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Nuevo perfil",
+                            color = palette.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = "Empieza con algunas favoritas",
+                            color = palette.ink3,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                if (profiles.isNotEmpty()) {
+                    Spacer(Modifier.height(34.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.raised.copy(alpha = 0.78f))
+                            .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                            .clickable { manageMode = !manageMode }
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = if (manageMode) "Listo" else "Gestionar perfiles",
+                            color = palette.ink2,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileQuadAvatar(
+    tint: Color,
+    initial: String,
+    covers: List<String>,
+    palette: VortexPalette,
+    isActive: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .size(124.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(palette.raised.copy(alpha = 0.5f))
+            .border(1.dp, Color.White.copy(alpha = if (isActive) 0.24f else 0.14f), RoundedCornerShape(24.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                QuadCell(covers.getOrNull(0), tint.copy(alpha = 0.30f), Modifier.weight(1f).fillMaxHeight())
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.22f)))
+                QuadCell(covers.getOrNull(1), tint.copy(alpha = 0.22f), Modifier.weight(1f).fillMaxHeight())
+            }
+            Box(Modifier.height(1.dp).fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)))
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                QuadCell(covers.getOrNull(2), tint.copy(alpha = 0.22f), Modifier.weight(1f).fillMaxHeight())
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.22f)))
+                QuadCell(covers.getOrNull(3), tint.copy(alpha = 0.30f), Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+        if (covers.isEmpty()) {
+            Text(
+                text = initial,
+                color = palette.ink.copy(alpha = 0.9f),
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuadCell(url: String?, fallback: Color, modifier: Modifier) {
+    Box(modifier = modifier.background(fallback)) {
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}

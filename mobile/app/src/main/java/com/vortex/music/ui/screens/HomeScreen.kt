@@ -1,0 +1,325 @@
+package com.vortex.music.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vortex.music.R
+import com.vortex.music.model.TrackItem
+import com.vortex.music.player.VortexPlayerController
+import com.vortex.music.player.VortexUiState
+import com.vortex.music.ui.components.CoverArt
+import com.vortex.music.ui.components.TrackRowItem
+import com.vortex.music.ui.theme.VortexPalette
+
+@Composable
+fun HomeScreen(
+    state: VortexUiState,
+    controller: VortexPlayerController,
+    palette: VortexPalette,
+    onTrackMenu: (TrackItem) -> Unit,
+    onOpenSearch: () -> Unit,
+    bottomInsetPadding: androidx.compose.ui.unit.Dp,
+) {
+    val featuredPool = (state.history + state.likedTracks + state.discoverTracks + state.localTracks)
+        .distinctBy { it.id }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomInsetPadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Vortex Header
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_vortex_logo),
+                        contentDescription = "Vortex",
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Vortex",
+                            color = palette.ink,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Algo nuevo para escuchar",
+                            color = palette.ink3,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                IconButton(onClick = { controller.loadDiscoverIfNeeded(force = true) }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar", tint = palette.ink2)
+                }
+            }
+        }
+
+        // Featured Cover Carousel ("Algo nuevo")
+        item {
+            if (featuredPool.isEmpty() && state.discoverLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = palette.accent)
+                }
+            } else if (featuredPool.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    itemsIndexed(featuredPool.take(12)) { idx, track ->
+                        Column(
+                            modifier = Modifier
+                                .width(156.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.raised.copy(alpha = 0.65f))
+                                .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+                                .clickable { controller.playFromList(featuredPool, idx) }
+                                .padding(10.dp),
+                        ) {
+                            Box {
+                                CoverArt(
+                                    url = track.bestCoverUrl(),
+                                    palette = palette,
+                                    size = 136.dp,
+                                    radius = 14.dp,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = "Reproducir",
+                                        tint = Color(0xFF0E0818),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = track.title,
+                                color = palette.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = track.artist,
+                                color = palette.ink3,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Daily Mix Cards ("Para ti" & Mix aleatorio)
+        if (featuredPool.size >= 3) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    Text("Mixes para ti", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MixCard(
+                            title = "Para ti",
+                            subtitle = "Basado en tu historial",
+                            badge = "MIX 1",
+                            palette = palette,
+                            modifier = Modifier.weight(1f),
+                            onClick = { controller.playShuffled(featuredPool) },
+                        )
+                        val topArtist = state.stats.playsByArtist.maxByOrNull { it.value }?.key
+                            ?: featuredPool.first().artist
+                        val artistTracks = featuredPool.filter { it.artist.equals(topArtist, true) }
+                            .ifEmpty { featuredPool.reversed() }
+                        MixCard(
+                            title = "Mix de $topArtist",
+                            subtitle = "${artistTracks.size} canciones",
+                            badge = "MIX 2",
+                            palette = palette,
+                            modifier = Modifier.weight(1f),
+                            onClick = { controller.playShuffled(artistTracks) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Picks ("Canciones para ti")
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Canciones para ti", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (featuredPool.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.accent.copy(alpha = 0.2f))
+                            .clickable { controller.playShuffled(featuredPool) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, null, tint = palette.accent, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Mezclar", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        if (featuredPool.isEmpty() && !state.discoverLoading) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.raised.copy(alpha = 0.65f))
+                        .clickable(onClick = onOpenSearch)
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Toca aquí para buscar tus canciones y artistas favoritos",
+                        color = palette.ink2,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(featuredPool.take(20)) { idx, track ->
+                TrackRowItem(
+                    track = track,
+                    palette = palette,
+                    isCurrent = state.currentTrack?.id == track.id,
+                    onClick = { controller.playFromList(featuredPool, idx) },
+                    onMoreClick = { onTrackMenu(track) },
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MixCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    palette: VortexPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(104.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        palette.accent.copy(alpha = 0.36f),
+                        palette.raised.copy(alpha = 0.92f),
+                    )
+                )
+            )
+            .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = badge,
+                color = palette.accent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            Column {
+                Text(
+                    text = title,
+                    color = palette.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = palette.ink2,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
