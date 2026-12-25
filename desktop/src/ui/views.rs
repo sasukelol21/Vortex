@@ -179,7 +179,7 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let search_pill = container(
         row![
             icons::search(14.0, p.ink3),
-            text_input("Busca canciones, artistas o pega un enlace", &app.search_query)
+            text_input(&crate::i18n::t("Busca canciones, artistas o pega un enlace"), &app.search_query)
                 .id(SEARCH_INPUT_ID.clone())
                 .on_input(Message::SearchQueryChanged)
                 .on_submit(Message::SubmitTopBarQuery)

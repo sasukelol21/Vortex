@@ -1,9 +1,13 @@
 Vortex
 Copyright (C) 2026 sasukelol21
 
-La versión de escritorio (`desktop/`) incluye e interactúa con el motor `nuvo-core` del proyecto Nuvo
-(Copyright (C) 2026 Denys Ziuziuk y colaboradores - https://github.com/Ziuziuk-Denys/Nuvo),
-licenciado bajo GNU AGPL-3.0-or-later.
+Desktop (`desktop/`):
+Bundles and communicates with `nuvo-core` built from Nuvo v0.5.3
+(commit c03e44b5c1e0ca145a71b4b612815122642d91ed):
+https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed
+Copyright (C) 2026 Denys Ziuziuk and contributors, licensed under GNU AGPL-3.0-or-later.
 
-La versión de Android (`mobile/`) está escrita de forma independiente en Kotlin, Jetpack Compose y Media3.
-Vortex es un proyecto independiente y no está afiliado ni mantenido por el autor de Nuvo.
+Android (`mobile/`):
+Written independently in Kotlin, Jetpack Compose, and AndroidX Media3 with no Nuvo code or binaries.
+
+Vortex is an independent project by sasukelol21 and is not affiliated with or maintained by the authors of Nuvo.

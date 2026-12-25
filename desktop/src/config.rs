@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
 use crate::theme::{ThemeId, ThemeMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +343,8 @@ pub struct AppConfig {
     pub active_profile_id: String,
     #[serde(default = "default_true")]
     pub ask_profile_on_launch: bool,
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for AppConfig {
@@ -401,6 +404,7 @@ impl Default for AppConfig {
             profiles: Vec::new(),
             active_profile_id: String::new(),
             ask_profile_on_launch: true,
+            language: Language::Es,
         }
     }
 }

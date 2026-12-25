@@ -4,6 +4,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::app::{Message, VortexApp};
+use crate::i18n::Language;
 use crate::theme::Palette;
 use crate::ui::motion::AnimatedPop;
 use crate::ui::{
@@ -163,8 +164,22 @@ pub fn profile_gate_view<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Mess
             .on_press(msg)
     };
 
+    let lang_pill = row![
+        button(txt_bold("ES").size(11.5))
+            .padding([5, 11])
+            .style(subtle_button_style(p, app.config.language == Language::Es, 10.0))
+            .on_press(Message::SetLanguage(Language::Es)),
+        button(txt_bold("EN").size(11.5))
+            .padding([5, 11])
+            .style(subtle_button_style(p, app.config.language == Language::En, 10.0))
+            .on_press(Message::SetLanguage(Language::En)),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+
     let drag_bar = mouse_area(
         row![
+            lang_pill,
             horizontal_space(),
             win_btn(icons::win_minimize(12.0, p.ink2).into(), Message::WindowMinimize, false),
             win_btn(icons::win_maximize(12.0, p.ink2).into(), Message::WindowToggleMaximize, false),
@@ -229,7 +244,7 @@ pub fn profile_gate_view<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Mess
         }
 
         let name_box = container(
-            text_input("Nombre del perfil…", &app.profile_name_draft)
+            text_input(&crate::i18n::t("Nombre del perfil…"), &app.profile_name_draft)
                 .on_input(Message::ProfileNameDraftChanged)
                 .on_submit(Message::SubmitCreateProfile)
                 .padding([10, 14])

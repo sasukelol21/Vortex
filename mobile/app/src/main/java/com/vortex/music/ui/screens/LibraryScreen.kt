@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.Playlist
 import com.vortex.music.model.TrackItem
 import com.vortex.music.player.VortexPlayerController
@@ -72,6 +73,8 @@ fun LibraryScreen(
     bottomInsetPadding: Dp,
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0=Me gusta, 1=Playlists, 2=Local
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreateLocal by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -85,11 +88,14 @@ fun LibraryScreen(
             containerColor = palette.popover,
             titleContentColor = palette.ink,
             textContentColor = palette.ink2,
-            title = { Text("Importar desde Spotify / YouTube", fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Importar desde Spotify / YouTube", "Import from Spotify / YouTube"), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Pega el enlace público de una playlist, álbum o canción de Spotify (o una playlist de YouTube).",
+                        tr(
+                            "Pega el enlace público de una playlist, álbum o canción de Spotify (o una playlist de YouTube).",
+                            "Paste a public Spotify playlist, album, or track link (or a YouTube playlist)."
+                        ),
                         fontSize = 12.5.sp,
                         color = palette.ink3,
                     )
@@ -203,7 +209,7 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Biblioteca", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Biblioteca", "Library"), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -228,7 +234,7 @@ fun LibraryScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Download, null, tint = palette.accent, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Importar", color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Importar", "Import"), color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Box(
@@ -282,7 +288,7 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             listOf(
-                "Me gusta (${state.likedTracks.size})",
+                "${tr("Me gusta", "Liked")} (${state.likedTracks.size})",
                 "Playlists (${state.playlists.size})",
                 "Local (${state.localTracks.size})",
             ).forEachIndexed { idx, lbl ->

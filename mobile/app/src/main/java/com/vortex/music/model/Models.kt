@@ -99,6 +99,12 @@ enum class ThemeMode {
 }
 
 @Serializable
+enum class AppLanguage {
+    Es,
+    En,
+}
+
+@Serializable
 enum class VortexThemeId(val displayName: String, val isPurple: Boolean) {
     Violet("Violeta", true),
     Velvet("Terciopelo", true),
@@ -116,6 +122,7 @@ enum class VortexThemeId(val displayName: String, val isPurple: Boolean) {
 
 @Serializable
 data class AppSettings(
+    val language: AppLanguage = AppLanguage.Es,
     val themeId: VortexThemeId = VortexThemeId.Violet,
     val themeMode: ThemeMode = ThemeMode.Dark,
     val auroraEnabled: Boolean = true,

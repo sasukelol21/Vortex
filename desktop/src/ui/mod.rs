@@ -225,22 +225,30 @@ pub const FONT_BOLD: Font = Font {
     ..Font::DEFAULT
 };
 
-/// Text helper with Advanced shaping so Japanese/CJK characters always fall back cleanly
-/// to Yu Gothic while Latin/Spanish text renders in crisp Onest.
+/// Text helper with Advanced shaping + live ES/EN i18n translation so Japanese/CJK characters
+/// always fall back cleanly while Latin/Spanish/English UI renders in crisp Onest.
 pub fn txt<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(content).shaping(Shaping::Advanced)
+    let frag = content.into_fragment();
+    let translated: std::borrow::Cow<'a, str> = match frag {
+        std::borrow::Cow::Borrowed(s) => crate::i18n::t(s),
+        std::borrow::Cow::Owned(s) => match crate::i18n::t(&s) {
+            std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Owned(s),
+            std::borrow::Cow::Owned(o) => std::borrow::Cow::Owned(o),
+        },
+    };
+    text(translated).shaping(Shaping::Advanced)
 }
 
 pub fn txt_med<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(content).font(FONT_MEDIUM).shaping(Shaping::Advanced)
+    txt(content).font(FONT_MEDIUM)
 }
 
 pub fn txt_semi<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(content).font(FONT_SEMIBOLD).shaping(Shaping::Advanced)
+    txt(content).font(FONT_SEMIBOLD)
 }
 
 pub fn txt_bold<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(content).font(FONT_BOLD).shaping(Shaping::Advanced)
+    txt(content).font(FONT_BOLD)
 }
 
 use crate::api::TrackItem;

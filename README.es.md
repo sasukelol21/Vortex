@@ -18,7 +18,7 @@
 Los instaladores están en la sección de [Releases](https://github.com/sasukelol21/Vortex/releases):
 
 - **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.0.7.apk`
+- **Android (8.0+):** `Vortex-Mobile-1.0.8.apk`
 
 ## Qué trae
 
@@ -31,7 +31,7 @@ Hecho en Rust con `iced`, `wgpu` y `rodio`, pensando en que consuma poca RAM (~5
 - Letras sincronizadas (LRCLIB y archivos `.lrc` locales).
 - Importación de playlists desde Spotify, YouTube, SoundCloud y archivos `.m3u8` / `.csv` / `.json`.
 - Integración nativa con Windows SMTC (compatible con Wallpaper Engine, controles multimedia y pantalla de bloqueo) y modo Notch / Dynamic Island.
-- Varios temas en modo oscuro y claro (incluidos 9 tonos morados), 4 diseños de inicio y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
+- Varios temas en modo oscuro y claro (incluidos 9 tonos morados), cambio de idioma Español/Inglés en vivo, 4 diseños de inicio y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
 
 ### Android (`mobile/`)
 Escrito desde cero en Kotlin, Jetpack Compose y AndroidX Media3 (`ExoPlayer`).
@@ -79,4 +79,4 @@ El APK se genera en `mobile/app/build/outputs/apk/release/`.
 
 Creado por **sasukelol21**.
 
-La versión de escritorio usa el motor `nuvo-core` del proyecto [Nuvo](https://github.com/Ziuziuk-Denys/Nuvo) (Denys Ziuziuk y colaboradores), por lo que se distribuye bajo **GNU AGPL-3.0-or-later** (ver `LICENSE` y `NOTICE`). La versión de Android no utiliza código ni binarios de Nuvo.
+La versión de escritorio usa el motor `nuvo-core` compilado desde [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk y colaboradores), por lo que se distribuye bajo **GNU AGPL-3.0-or-later** (ver `LICENSE` y `NOTICE`). La versión de Android no utiliza código ni binarios de Nuvo.

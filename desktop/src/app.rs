@@ -20,6 +20,7 @@ use crate::config::{
     RecentSearchItem, RepeatMode, TempoProfile, TrackMoment, UserProfile,
 };
 use crate::core_host::{CoreConnection, CoreHost};
+use crate::i18n::{self, Language};
 use crate::smtc::{SmtcAction, SmtcController, SmtcMetadata};
 use crate::theme::{ThemeId, ThemeMode};
 use crate::ui::backdrop::BackdropCanvas;
@@ -409,6 +410,7 @@ pub enum Message {
     SubmitCreateProfile,
     DeleteProfile(String),
     ToggleAskProfileOnLaunch,
+    SetLanguage(Language),
     Tick,
 }
 
@@ -566,6 +568,7 @@ pub struct VortexApp {
 impl VortexApp {
     pub fn new() -> (Self, Task<Message>) {
         let config = AppConfig::load();
+        i18n::set_language(config.language);
         let audio = AudioEngine::new(config.eq_enabled, config.eq_bands);
         audio.eq.set_auto_gain(config.eq_auto_gain);
         audio
@@ -3952,6 +3955,16 @@ impl VortexApp {
             Message::ToggleAskProfileOnLaunch => {
                 self.config.ask_profile_on_launch = !self.config.ask_profile_on_launch;
                 self.config.save();
+                Task::none()
+            }
+            Message::SetLanguage(lang) => {
+                self.config.language = lang;
+                i18n::set_language(lang);
+                self.config.save();
+                self.toast = Some(match lang {
+                    Language::Es => "Idioma cambiado a Español".into(),
+                    Language::En => "Language switched to English".into(),
+                });
                 Task::none()
             }
             Message::OpenProfileGate => {

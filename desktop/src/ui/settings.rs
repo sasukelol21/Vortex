@@ -7,6 +7,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 use crate::app::{ImportTab, Message, Screen, SettingsTab, VortexApp};
 use crate::audio::EQ_PRESETS;
 use crate::config::{GraphicsBackend, HomeLayout, NotchExpand, NotchMode, NotchPosition, RepeatMode};
+use crate::i18n::Language;
 use crate::theme::{Palette, ThemeId, ThemeMode};
 use crate::ui::backdrop::{HomeLayoutPreviewCanvas, ThemeTileCanvas};
 use crate::ui::{
@@ -314,7 +315,7 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     let search_box = container(
         row![
             icons::search(13.0, p.ink3),
-            text_input("Buscar ajustes", &app.settings_search)
+            text_input(&crate::i18n::t("Buscar ajustes"), &app.settings_search)
                 .on_input(Message::SettingsSearchChanged)
                 .padding([4, 6])
                 .size(12)
@@ -480,7 +481,7 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
         });
 
     let right_body: Element<'_, Message> = match app.settings_tab {
-        SettingsTab::Language => language_pane(p),
+        SettingsTab::Language => language_pane(app, p),
         SettingsTab::Startup => startup_pane(app, p),
         SettingsTab::Updates => updates_pane(p),
         SettingsTab::Playback => playback_pane(app, p),
@@ -584,28 +585,36 @@ fn card_box<'a>(content: impl Into<Element<'a, Message>>, p: Palette) -> Element
         .into()
 }
 
-fn language_pane<'a>(p: Palette) -> Element<'a, Message> {
+fn language_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
+    let is_es = app.config.language == Language::Es;
+    let is_en = app.config.language == Language::En;
+
+    let lang_row = |native: &'static str, sub: &'static str, selected: bool, target: Language| {
+        button(
+            row![
+                column![
+                    txt_semi(native).size(14).color(if selected { p.ink } else { p.ink2 }),
+                    txt(sub).size(12).color(p.ink3),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                if selected {
+                    txt_bold("✓").size(15).color(p.accent)
+                } else {
+                    txt("").size(15).color(p.ink3)
+                },
+            ]
+            .align_y(Alignment::Center)
+            .padding([6, 8]),
+        )
+        .width(Length::Fill)
+        .style(transparent_row_style(p, selected))
+        .on_press(Message::SetLanguage(target))
+    };
+
     let list = column![
-        row![
-            column![
-                txt_semi("Español").size(14).color(p.ink),
-                txt("Spanish").size(12).color(p.ink3),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            txt_bold("✓").size(15).color(p.accent),
-        ]
-        .align_y(Alignment::Center)
-        .padding([6, 4]),
-        row![
-            column![
-                txt_med("English").size(14).color(p.ink2),
-                txt("Próximamente").size(11).color(p.ink3),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-        ]
-        .padding([6, 4]),
+        lang_row("Español", "Spanish", is_es, Language::Es),
+        lang_row("English", "Inglés", is_en, Language::En),
     ]
     .spacing(6);
 

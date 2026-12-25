@@ -61,9 +61,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ShareLinkCodec
 import com.vortex.music.model.ThemeMode
 import com.vortex.music.model.TrackItem
+import com.vortex.music.model.VortexI18n
 import com.vortex.music.player.VortexPlayerController
 import com.vortex.music.ui.components.AddToPlaylistDialog
 import com.vortex.music.ui.components.FullPlayerOverlay
@@ -80,11 +82,13 @@ import com.vortex.music.ui.theme.AuroraBackdrop
 import com.vortex.music.ui.theme.VortexPalette
 import com.vortex.music.ui.theme.paletteFor
 
-private enum class MainTab(val label: String, val icon: ImageVector) {
-    Home("Inicio", Icons.Rounded.Home),
-    Search("Buscar", Icons.Rounded.Search),
-    Library("Biblioteca", Icons.Rounded.LibraryMusic),
-    Settings("Ajustes", Icons.Rounded.Settings),
+private enum class MainTab(val es: String, val en: String, val icon: ImageVector) {
+    Home("Inicio", "Home", Icons.Rounded.Home),
+    Search("Buscar", "Search", Icons.Rounded.Search),
+    Library("Biblioteca", "Library", Icons.Rounded.LibraryMusic),
+    Settings("Ajustes", "Settings", Icons.Rounded.Settings);
+
+    fun title(lang: AppLanguage): String = if (lang == AppLanguage.En) en else es
 }
 
 private enum class DetailScreen {
@@ -206,9 +210,11 @@ private fun VortexMobileRoot(
                 ProfilePickerScreen(
                     profiles = state.profiles,
                     activeProfileId = state.activeProfileId,
+                    language = state.settings.language,
                     previewCovers = (state.likedTracks + state.history).mapNotNull { it.bestCoverUrl() }.distinct().take(4),
                     palette = palette,
                     auroraEnabled = state.settings.auroraEnabled,
+                    onSelectLanguage = { controller.setLanguage(it) },
                     onSelectProfile = { controller.selectProfile(it) },
                     onCreateProfile = { name, color -> controller.createProfile(name, color) },
                     onDeleteProfile = { controller.deleteProfile(it) },
@@ -315,6 +321,7 @@ private fun VortexMobileRoot(
 
                 FloatingBottomNav(
                     currentTab = currentTab,
+                    language = state.settings.language,
                     palette = palette,
                     onSelect = { tab ->
                         currentTab = tab
@@ -419,6 +426,7 @@ private fun VortexMobileRoot(
 @Composable
 private fun FloatingBottomNav(
     currentTab: MainTab,
+    language: AppLanguage,
     palette: VortexPalette,
     onSelect: (MainTab) -> Unit,
 ) {
@@ -435,6 +443,7 @@ private fun FloatingBottomNav(
     ) {
         MainTab.entries.forEach { tab ->
             val selected = currentTab == tab
+            val lbl = tab.title(language)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -446,13 +455,13 @@ private fun FloatingBottomNav(
             ) {
                 Icon(
                     imageVector = tab.icon,
-                    contentDescription = tab.label,
+                    contentDescription = lbl,
                     tint = if (selected) palette.accent else palette.ink3,
                     modifier = Modifier.size(22.dp),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = tab.label,
+                    text = lbl,
                     color = if (selected) palette.ink else palette.ink3,
                     fontSize = 10.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

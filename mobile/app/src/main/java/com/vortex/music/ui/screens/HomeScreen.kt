@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vortex.music.R
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.TrackItem
 import com.vortex.music.player.VortexPlayerController
 import com.vortex.music.player.VortexUiState
@@ -57,6 +58,8 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     bottomInsetPadding: androidx.compose.ui.unit.Dp,
 ) {
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     val featuredPool = (state.history + state.likedTracks + state.discoverTracks + state.localTracks)
         .distinctBy { it.id }
 
@@ -91,7 +94,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Algo nuevo para escuchar",
+                            text = tr("Algo nuevo para escuchar", "Something new to listen to"),
                             color = palette.ink3,
                             fontSize = 12.sp,
                         )
@@ -179,12 +182,12 @@ fun HomeScreen(
         if (featuredPool.size >= 3) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    Text("Mixes para ti", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Mixes para ti", "Mixes for you"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         MixCard(
-                            title = "Para ti",
-                            subtitle = "Basado en tu historial",
+                            title = tr("Para ti", "For you"),
+                            subtitle = tr("Basado en tu historial", "Based on your history"),
                             badge = "MIX 1",
                             palette = palette,
                             modifier = Modifier.weight(1f),
@@ -195,8 +198,8 @@ fun HomeScreen(
                         val artistTracks = featuredPool.filter { it.artist.equals(topArtist, true) }
                             .ifEmpty { featuredPool.reversed() }
                         MixCard(
-                            title = "Mix de $topArtist",
-                            subtitle = "${artistTracks.size} canciones",
+                            title = if (isEn) "$topArtist Mix" else "Mix de $topArtist",
+                            subtitle = if (isEn) "${artistTracks.size} songs" else "${artistTracks.size} canciones",
                             badge = "MIX 2",
                             palette = palette,
                             modifier = Modifier.weight(1f),
@@ -216,7 +219,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Canciones para ti", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Canciones para ti", "Songs for you"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (featuredPool.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -228,7 +231,7 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Rounded.Shuffle, null, tint = palette.accent, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Mezclar", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Mezclar", "Shuffle"), color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

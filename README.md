@@ -18,7 +18,7 @@
 Installers are available under [Releases](https://github.com/sasukelol21/Vortex/releases):
 
 - **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.0.7.apk`
+- **Android (8.0+):** `Vortex-Mobile-1.0.8.apk`
 
 ## Features
 
@@ -31,7 +31,7 @@ Written in Rust with `iced`, `wgpu`, and `rodio`, keeping memory usage low (~50â
 - Synced lyrics (LRCLIB and local `.lrc` files).
 - Playlist imports from Spotify, YouTube, SoundCloud, and `.m3u8` / `.csv` / `.json` files.
 - Native Windows SMTC support (works with Wallpaper Engine, media keys, and lock screen) plus a floating Notch / Dynamic Island mode.
-- Multiple light and dark themes (including 9 purple shades), 4 home layouts, and selectable graphics backend (OpenGL, Ultra-light CPU, Vulkan, DX12).
+- Multiple light and dark themes (including 9 purple shades), live Spanish/English switcher, 4 home layouts, and selectable graphics backend (OpenGL, Ultra-light CPU, Vulkan, DX12).
 
 ### Android (`mobile/`)
 Written from scratch in Kotlin, Jetpack Compose, and AndroidX Media3 (`ExoPlayer`).
@@ -79,4 +79,4 @@ Output APK: `mobile/app/build/outputs/apk/release/`.
 
 Created by **sasukelol21**.
 
-The desktop app uses the `nuvo-core` backend from [Nuvo](https://github.com/Ziuziuk-Denys/Nuvo) (Denys Ziuziuk and contributors) and is therefore distributed under **GNU AGPL-3.0-or-later** (see `LICENSE` and `NOTICE`). The Android app does not include any Nuvo code or binaries.
+The desktop app uses the `nuvo-core` backend compiled from [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk and contributors) and is therefore distributed under **GNU AGPL-3.0-or-later** (see `LICENSE` and `NOTICE`). The Android app does not include any Nuvo code or binaries.

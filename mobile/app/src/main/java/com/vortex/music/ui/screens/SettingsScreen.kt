@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vortex.music.R
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ThemeMode
 import com.vortex.music.model.VortexThemeId
 import com.vortex.music.player.VortexPlayerController
@@ -51,6 +52,8 @@ fun SettingsScreen(
     bottomInsetPadding: Dp,
 ) {
     val cfg = state.settings
+    val isEn = cfg.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     val minutesListened = state.stats.totalListenedMs / 60_000L
     val topArtists = state.stats.playsByArtist.entries.sortedByDescending { it.value }.take(4)
 
@@ -60,8 +63,35 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Ajustes", color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Perfiles, temas morados, apariencia y estadísticas", color = palette.ink3, fontSize = 13.sp)
+            Text(tr("Ajustes", "Settings"), color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Idioma, perfiles, temas morados y estadísticas", "Language, profiles, purple themes, and stats"), color = palette.ink3, fontSize = 13.sp)
+        }
+
+        // Language card (ES / EN)
+        item {
+            SettingsCard(palette) {
+                Text(tr("Idioma", "Language"), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ModePill(
+                        label = "Español",
+                        active = cfg.language == AppLanguage.Es,
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.setLanguage(AppLanguage.Es) },
+                    )
+                    ModePill(
+                        label = "English",
+                        active = cfg.language == AppLanguage.En,
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        onClick = { controller.setLanguage(AppLanguage.En) },
+                    )
+                }
+            }
         }
 
         // Active Profile card
@@ -101,7 +131,7 @@ fun SettingsScreen(
                             .clickable { controller.openProfileGate() }
                             .padding(horizontal = 13.dp, vertical = 8.dp),
                     ) {
-                        Text("Cambiar", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Cambiar", "Switch"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -111,8 +141,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Elegir perfil al abrir", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Muestra el selector de perfiles al iniciar Vortex", color = palette.ink3, fontSize = 11.5.sp)
+                        Text(tr("Elegir perfil al abrir", "Choose profile on launch"), color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Muestra el selector de perfiles al iniciar Vortex", "Shows the profile picker when opening Vortex"), color = palette.ink3, fontSize = 11.5.sp)
                     }
                     Switch(
                         checked = state.askProfileOnLaunch,
@@ -126,21 +156,21 @@ fun SettingsScreen(
         // Theme & Dark/Light Mode card
         item {
             SettingsCard(palette) {
-                Text("Apariencia", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Apariencia", "Appearance"), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ModePill(
-                        label = "Oscuro",
+                        label = tr("Oscuro", "Dark"),
                         active = cfg.themeMode == ThemeMode.Dark,
                         palette = palette,
                         modifier = Modifier.weight(1f),
                         onClick = { controller.setThemeMode(ThemeMode.Dark) },
                     )
                     ModePill(
-                        label = "Claro",
+                        label = tr("Claro", "Light"),
                         active = cfg.themeMode == ThemeMode.Light,
                         palette = palette,
                         modifier = Modifier.weight(1f),
@@ -149,7 +179,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Text("Colección morada (9 tonos)", color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("Colección morada (9 tonos)", "Purple collection (9 shades)"), color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -167,7 +197,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text("Otros estilos", color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("Otros estilos", "Other styles"), color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,8 +221,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Aurora animada", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Fondo ambiental con brillo dinámico", color = palette.ink3, fontSize = 12.sp)
+                        Text(tr("Aurora animada", "Animated aurora"), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Fondo ambiental con brillo dinámico", "Ambient glowing background"), color = palette.ink3, fontSize = 12.sp)
                     }
                     Switch(
                         checked = cfg.auroraEnabled,
@@ -206,18 +236,18 @@ fun SettingsScreen(
         // Listening Stats card
         item {
             SettingsCard(palette) {
-                Text("Tus estadísticas", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Tus estadísticas", "Your stats"), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    StatBox("Tiempo escuchado", "$minutesListened min", palette, Modifier.weight(1f))
-                    StatBox("Reproducciones", "${state.stats.totalPlays}", palette, Modifier.weight(1f))
+                    StatBox(tr("Tiempo escuchado", "Time listened"), "$minutesListened min", palette, Modifier.weight(1f))
+                    StatBox(tr("Reproducciones", "Plays"), "${state.stats.totalPlays}", palette, Modifier.weight(1f))
                 }
                 if (topArtists.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
-                    Text("Artistas más escuchados", color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Artistas más escuchados", "Top artists"), color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     topArtists.forEach { (artist, count) ->
                         Row(
@@ -243,8 +273,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Caché temporal", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Limpia enlaces de audio y letras en memoria", color = palette.ink3, fontSize = 12.sp)
+                        Text(tr("Caché temporal", "Temporary cache"), color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Limpia enlaces de audio y letras en memoria", "Clears cached audio links and lyrics"), color = palette.ink3, fontSize = 12.sp)
                     }
                     Box(
                         modifier = Modifier
@@ -253,7 +283,7 @@ fun SettingsScreen(
                             .clickable { controller.clearCache() }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Text("Limpiar", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Limpiar", "Clear"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -272,13 +302,16 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Vortex Mobile 1.0.7", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Creado por sasukelol21", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Vortex Mobile 1.0.8", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Creado por sasukelol21", "Created by sasukelol21"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Reproductor de música nativo para Android escrito en Kotlin, Jetpack Compose y Media3.",
+                    tr(
+                        "Reproductor de música nativo para Android escrito en Kotlin, Jetpack Compose y Media3.",
+                        "Native Android music player built with Kotlin, Jetpack Compose, and Media3."
+                    ),
                     color = palette.ink3,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,

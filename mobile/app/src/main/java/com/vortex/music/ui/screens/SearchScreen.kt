@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.SearchEntity
 import com.vortex.music.model.SearchEntityKind
 import com.vortex.music.model.TrackItem
@@ -69,6 +70,8 @@ fun SearchScreen(
     bottomInsetPadding: Dp,
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=Todo, 1=Canciones, 2=Artistas, 3=Álbumes
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Floating Search Input Pill
@@ -87,7 +90,7 @@ fun SearchScreen(
             Box(modifier = Modifier.weight(1f)) {
                 if (state.searchQuery.isEmpty()) {
                     Text(
-                        "Busca canciones, artistas o pega enlace…",
+                        tr("Busca canciones, artistas o pega enlace…", "Search songs, artists, or paste a link…"),
                         color = palette.ink3,
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -123,7 +126,12 @@ fun SearchScreen(
                     .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf("Todo", "Canciones", "Artistas", "Álbumes").forEachIndexed { idx, label ->
+                listOf(
+                    tr("Todo", "All"),
+                    tr("Canciones", "Songs"),
+                    tr("Artistas", "Artists"),
+                    tr("Álbumes", "Albums"),
+                ).forEachIndexed { idx, label ->
                     val sel = filterTab == idx
                     Box(
                         modifier = Modifier
@@ -158,7 +166,7 @@ fun SearchScreen(
                 if (state.recentSearches.isNotEmpty()) {
                     item {
                         Text(
-                            "Búsquedas recientes",
+                            tr("Búsquedas recientes", "Recent searches"),
                             color = palette.ink2,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,

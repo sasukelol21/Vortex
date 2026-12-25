@@ -54,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.UserProfile
+import com.vortex.music.model.VortexI18n
 import com.vortex.music.ui.theme.AuroraBackdrop
 import com.vortex.music.ui.theme.VortexPalette
 
@@ -74,13 +76,17 @@ val PROFILE_COLORS = listOf(
 fun ProfilePickerScreen(
     profiles: List<UserProfile>,
     activeProfileId: String?,
+    language: AppLanguage,
     previewCovers: List<String>,
     palette: VortexPalette,
     auroraEnabled: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (name: String, colorHex: Long) -> Unit,
     onDeleteProfile: (String) -> Unit,
 ) {
+    val isEn = language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     var manageMode by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
@@ -95,7 +101,7 @@ fun ProfilePickerScreen(
             containerColor = palette.popover,
             titleContentColor = palette.ink,
             textContentColor = palette.ink2,
-            title = { Text("Nuevo perfil", fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Nuevo perfil", "New profile"), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
@@ -122,7 +128,7 @@ fun ProfilePickerScreen(
                     OutlinedTextField(
                         value = nameDraft,
                         onValueChange = { if (it.length <= 24) nameDraft = it },
-                        placeholder = { Text("Nombre del perfil…") },
+                        placeholder = { Text(tr("Nombre del perfil…", "Profile name…")) },
                         singleLine = true,
                     )
 
@@ -156,12 +162,12 @@ fun ProfilePickerScreen(
                         showCreate = false
                     },
                 ) {
-                    Text("Crear y entrar", color = palette.accent, fontWeight = FontWeight.Bold)
+                    Text(tr("Crear y entrar", "Create & enter"), color = palette.accent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreate = false }) {
-                    Text("Cancelar", color = palette.ink3)
+                    Text(tr("Cancelar", "Cancel"), color = palette.ink3)
                 }
             },
         )
@@ -169,6 +175,37 @@ fun ProfilePickerScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         AuroraBackdrop(palette = palette, enabled = auroraEnabled)
+
+        // Top-right ES | EN language switcher pill
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.raised.copy(alpha = 0.78f))
+                .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(AppLanguage.Es to "ES", AppLanguage.En to "EN").forEach { (l, code) ->
+                val sel = language == l
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (sel) palette.accent else Color.Transparent)
+                        .clickable { onSelectLanguage(l) }
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = code,
+                        color = if (sel) Color(0xFF0E0818) else palette.ink2,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
 
         AnimatedVisibility(
             visible = visible,
@@ -186,7 +223,7 @@ fun ProfilePickerScreen(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = "¿Quién está escuchando?",
+                    text = tr("¿Quién está escuchando?", "Who's listening?"),
                     color = palette.ink,
                     fontSize = 27.sp,
                     fontWeight = FontWeight.Bold,
@@ -195,9 +232,9 @@ fun ProfilePickerScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (profiles.isEmpty()) {
-                        "Crea tu primer perfil para empezar a escuchar"
+                        tr("Crea tu primer perfil para empezar a escuchar", "Create your first profile to start listening")
                     } else {
-                        "Elige un perfil para escuchar música"
+                        tr("Elige un perfil para escuchar música", "Choose a profile to listen to music")
                     },
                     color = palette.ink3,
                     fontSize = 13.5.sp,
@@ -256,7 +293,7 @@ fun ProfilePickerScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = if (isActive) "Escuchando ahora" else "Listo para escuchar",
+                                text = if (isActive) tr("Escuchando ahora", "Listening now") else tr("Listo para escuchar", "Ready to listen"),
                                 color = palette.ink3,
                                 fontSize = 11.5.sp,
                                 textAlign = TextAlign.Center,
@@ -290,14 +327,14 @@ fun ProfilePickerScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Nuevo perfil",
+                            text = tr("Nuevo perfil", "New profile"),
                             color = palette.ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = "Empieza con algunas favoritas",
+                            text = tr("Empieza con algunas favoritas", "Start with a few favorites"),
                             color = palette.ink3,
                             fontSize = 11.5.sp,
                             textAlign = TextAlign.Center,
@@ -316,7 +353,7 @@ fun ProfilePickerScreen(
                             .padding(horizontal = 18.dp, vertical = 9.dp),
                     ) {
                         Text(
-                            text = if (manageMode) "Listo" else "Gestionar perfiles",
+                            text = if (manageMode) tr("Listo", "Done") else tr("Gestionar perfiles", "Manage profiles"),
                             color = palette.ink2,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,

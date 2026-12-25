@@ -14,6 +14,7 @@ import com.vortex.music.data.LocalMusicScanner
 import com.vortex.music.data.SpotifyImporter
 import com.vortex.music.data.VortexStore
 import com.vortex.music.model.AlbumPage
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.AppSettings
 import com.vortex.music.model.ArtistPage
 import com.vortex.music.model.LyricLine
@@ -29,6 +30,7 @@ import com.vortex.music.model.ThemeMode
 import com.vortex.music.model.TrackItem
 import com.vortex.music.model.TrackSource
 import com.vortex.music.model.UserProfile
+import com.vortex.music.model.VortexI18n
 import com.vortex.music.model.VortexThemeId
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -124,6 +126,7 @@ class VortexPlayerController(private val appContext: Context) {
             } else {
                 PersistedState()
             }
+            VortexI18n.current = saved.settings.language
             _state.update {
                 it.copy(
                     profiles = idx.profiles,
@@ -279,6 +282,7 @@ class VortexPlayerController(private val appContext: Context) {
         }
         scope.launch {
             val loaded = store.loadProfile(profileId, migrateLegacyIfMissing = false)
+            VortexI18n.current = loaded.settings.language
             _state.update {
                 it.copy(
                     activeProfileId = profileId,
@@ -830,6 +834,13 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     // ---- Sound & Settings ----
+
+    fun setLanguage(lang: AppLanguage) {
+        VortexI18n.current = lang
+        _state.update { it.copy(settings = it.settings.copy(language = lang)) }
+        persistAsync()
+        showToast(if (lang == AppLanguage.En) "Language: English" else "Idioma: Español")
+    }
 
     fun setTheme(themeId: VortexThemeId) {
         _state.update { it.copy(settings = it.settings.copy(themeId = themeId)) }
