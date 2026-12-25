@@ -152,6 +152,13 @@ pub struct LyricLine {
 }
 
 #[derive(Debug, Clone)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub download_url: String,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct CoreStatusInfo {
     pub healthy: bool,
     pub yt_dlp_ready: bool,
@@ -328,6 +335,92 @@ impl CoreClient {
             yt_dlp_ready: self.conn.find_tool("yt-dlp.exe").is_some(),
             ffmpeg_ready: true,
         }
+    }
+
+    pub async fn check_for_update(&self, current_version: &str) -> Result<Option<UpdateInfo>, String> {
+        let resp = self
+            .http
+            .get("https://api.github.com/repos/sasukelol21/Vortex/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", format!("Vortex/{current_version}"))
+            .send()
+            .await
+            .map_err(|e| format!("No se pudo comprobar actualizaciones: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("GitHub respondió HTTP {}", resp.status().as_u16()));
+        }
+        let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+        let tag = v
+            .get("tag_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches(['v', 'V']);
+        if tag.is_empty() || !is_newer_semver(tag, current_version) {
+            return Ok(None);
+        }
+        let assets = v.get("assets").and_then(|x| x.as_array());
+        let mut download_url = String::new();
+        if let Some(arr) = assets {
+            for a in arr {
+                let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                let dl = a.get("browser_download_url").and_then(|x| x.as_str()).unwrap_or("");
+                if name.to_ascii_lowercase().ends_with(".exe") && !dl.is_empty() {
+                    download_url = dl.to_string();
+                    if name.to_ascii_lowercase().contains("setup") {
+                        break;
+                    }
+                }
+            }
+        }
+        if download_url.is_empty() {
+            download_url = format!(
+                "https://github.com/sasukelol21/Vortex/releases/download/v{tag}/Vortex-Setup-{tag}.exe"
+            );
+        }
+        let notes = v
+            .get("body")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .lines()
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(Some(UpdateInfo {
+            version: tag.to_string(),
+            download_url,
+            notes,
+        }))
+    }
+
+    pub async fn download_and_run_update(&self, download_url: &str) -> Result<(), String> {
+        let resp = self
+            .http
+            .get(download_url)
+            .header("User-Agent", format!("Vortex/{}", env!("CARGO_PKG_VERSION")))
+            .send()
+            .await
+            .map_err(|e| format!("Error descargando la actualización: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("No se pudo descargar el instalador (HTTP {})", resp.status().as_u16()));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Error leyendo el instalador: {e}"))?;
+        if bytes.len() < 1_000_000 || &bytes[..2] != b"MZ" {
+            return Err("El archivo descargado no es un instalador válido de Windows.".into());
+        }
+        let tmp_exe = std::env::temp_dir().join("Vortex-Update-Setup.exe");
+        tokio::fs::write(&tmp_exe, &bytes)
+            .await
+            .map_err(|e| format!("No se pudo guardar el instalador temporal: {e}"))?;
+
+        let mut cmd = std::process::Command::new(&tmp_exe);
+        cmd.args(["--silent", "--relaunch"]);
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo iniciar el actualizador: {e}"))?;
+        Ok(())
     }
 
     pub async fn download_tool(&self, name: &str) -> Result<(), String> {
@@ -2620,6 +2713,24 @@ fn split_csv_line(line: &str) -> Vec<String> {
     }
     fields.push(cur.trim().to_string());
     fields
+}
+
+fn parse_semver_tuple(s: &str) -> (u32, u32, u32) {
+    let clean = s
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("");
+    let mut parts = clean.split('.');
+    let major = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn is_newer_semver(candidate: &str, current: &str) -> bool {
+    parse_semver_tuple(candidate) > parse_semver_tuple(current)
 }
 
 pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {

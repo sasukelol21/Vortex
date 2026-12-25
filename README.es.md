@@ -17,8 +17,8 @@
 
 Los instaladores están en la sección de [Releases](https://github.com/sasukelol21/Vortex/releases):
 
-- **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.0.9.apk`
+- **Windows (64-bit):** `Vortex-Setup-1.1.0.exe`
+- **Android (8.0+):** `Vortex-Mobile-1.1.0.apk`
 
 ## Capturas
 
@@ -51,7 +51,7 @@ Hecho 100 % en Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) con núcleo n
 - Letras sincronizadas (LRCLIB y archivos `.lrc` locales).
 - Importación de playlists desde Spotify, YouTube, SoundCloud y archivos `.m3u8` / `.csv` / `.json`.
 - Integración nativa con Windows SMTC (compatible con Wallpaper Engine, controles multimedia y pantalla de bloqueo) y modo Notch / Dynamic Island.
-- Varios temas en modo oscuro y claro (incluidos 9 tonos morados), cambio de idioma Español/Inglés en vivo, 4 diseños de inicio y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
+- Varios temas en modo oscuro y claro (incluidos 9 tonos morados), cambio de idioma Español/Inglés en vivo, 4 diseños de inicio, actualizaciones integradas en 1 clic y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
 
 ### Android (`mobile/`)
 Escrito desde cero en Kotlin, Jetpack Compose y AndroidX Media3 (`ExoPlayer`).
@@ -61,7 +61,7 @@ Escrito desde cero en Kotlin, Jetpack Compose y AndroidX Media3 (`ExoPlayer`).
 - Búsqueda y reproducción en YouTube Music, SoundCloud y música local del teléfono (`MediaStore`).
 - Importación de playlists, álbumes y canciones desde Spotify (también desde *Compartir → Vortex* en la app de Spotify) y YouTube.
 - Letras sincronizadas con salto al tocar cada verso, ecualizador nativo de 5 bandas, control de velocidad/tono y temporizador.
-- Enlaces compartidos `vortex://share` compatibles con la versión de PC.
+- Enlaces compartidos `vortex://share` compatibles con la versión de PC y actualizador integrado.
 
 ## Estructura del repositorio
 

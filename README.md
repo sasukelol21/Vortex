@@ -17,8 +17,8 @@
 
 Installers are available under [Releases](https://github.com/sasukelol21/Vortex/releases):
 
-- **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.0.9.apk`
+- **Windows (64-bit):** `Vortex-Setup-1.1.0.exe`
+- **Android (8.0+):** `Vortex-Mobile-1.1.0.apk`
 
 ## Screenshots
 
@@ -51,7 +51,7 @@ Written in 100% pure Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) with it
 - Synced lyrics (LRCLIB and local `.lrc` files).
 - Playlist imports from Spotify, YouTube, SoundCloud, and `.m3u8` / `.csv` / `.json` files.
 - Native Windows SMTC support (works with Wallpaper Engine, media keys, and lock screen) plus a floating Notch / Dynamic Island mode.
-- Multiple light and dark themes (including 9 purple shades), live Spanish/English switcher, 4 home layouts, and selectable graphics backend (OpenGL, Ultra-light CPU, Vulkan, DX12).
+- Multiple light and dark themes (including 9 purple shades), live Spanish/English switcher, 4 home layouts, built-in 1-click updates, and selectable graphics backend (OpenGL, Ultra-light CPU, Vulkan, DX12).
 
 ### Android (`mobile/`)
 Written from scratch in Kotlin, Jetpack Compose, and AndroidX Media3 (`ExoPlayer`).
@@ -61,7 +61,7 @@ Written from scratch in Kotlin, Jetpack Compose, and AndroidX Media3 (`ExoPlayer
 - Song, artist, and album search across YouTube Music, SoundCloud, and local device music (`MediaStore`).
 - Import playlists, albums, and tracks from Spotify (also via *Share → Vortex* inside the Spotify app) and YouTube.
 - Synced lyrics with tap-to-seek, native 5-band equalizer, speed/pitch controls, and sleep timer.
-- `vortex://share` links compatible with the Windows app.
+- `vortex://share` links compatible with the Windows app and built-in update checker.
 
 ## Repository layout
 

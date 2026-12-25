@@ -10,10 +10,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.vortex.music.BuildConfig
+import com.vortex.music.data.AppUpdater
 import com.vortex.music.data.InnertubeClient
 import com.vortex.music.data.LocalMusicScanner
 import com.vortex.music.data.SoundCloudClient
 import com.vortex.music.data.SpotifyImporter
+import com.vortex.music.data.UpdateRelease
 import com.vortex.music.data.VortexStore
 import com.vortex.music.model.AlbumPage
 import com.vortex.music.model.AppLanguage
@@ -87,6 +90,11 @@ data class VortexUiState(
     val sleepRemainingSec: Long? = null,
     val importing: Boolean = false,
     val importProgressText: String? = null,
+    val updateChecking: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateProgressPct: Int = 0,
+    val updateAvailable: UpdateRelease? = null,
+    val updateStatusText: String? = null,
     val toast: String? = null,
 ) {
     val currentTrack: TrackItem?
@@ -107,6 +115,7 @@ class VortexPlayerController(private val appContext: Context) {
     private val store = VortexStore(appContext)
     private val api = InnertubeClient()
     private val sc = SoundCloudClient()
+    private val updater = AppUpdater()
     private val importer = SpotifyImporter(api)
 
     private val _state = MutableStateFlow(VortexUiState())
@@ -152,6 +161,7 @@ class VortexPlayerController(private val appContext: Context) {
             refreshLocalMusic()
             loadDiscoverIfNeeded()
             startTicker()
+            checkForUpdates(silent = true)
         }
     }
 
@@ -1043,6 +1053,112 @@ class VortexPlayerController(private val appContext: Context) {
     fun clearCache() {
         api.clearCache()
         showToast(VortexI18n.t("Caché de audio y letras limpiada", "Audio & lyrics cache cleared"))
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (_state.value.updateChecking || _state.value.updateDownloading) return
+        _state.update {
+            it.copy(
+                updateChecking = true,
+                updateStatusText = if (silent) it.updateStatusText else VortexI18n.t("Comprobando…", "Checking…"),
+            )
+        }
+        scope.launch {
+            val res = updater.checkForUpdate(BuildConfig.VERSION_NAME)
+            res.onSuccess { rel ->
+                if (rel != null) {
+                    _state.update {
+                        it.copy(
+                            updateChecking = false,
+                            updateAvailable = rel,
+                            updateStatusText = null,
+                        )
+                    }
+                    showToast(
+                        VortexI18n.t(
+                            "Nueva versión Vortex v${rel.version} disponible (Ajustes)",
+                            "New version Vortex v${rel.version} available (Settings)",
+                        )
+                    )
+                } else {
+                    _state.update {
+                        it.copy(
+                            updateChecking = false,
+                            updateAvailable = null,
+                            updateStatusText = if (silent) null else VortexI18n.t(
+                                "Ya tienes la última versión instalada.",
+                                "You already have the latest version installed.",
+                            ),
+                        )
+                    }
+                    if (!silent) {
+                        showToast(
+                            VortexI18n.t(
+                                "Ya tienes la última versión instalada.",
+                                "You already have the latest version installed.",
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        updateStatusText = if (silent) it.updateStatusText else VortexI18n.t(
+                            "No se pudo comprobar actualizaciones: ${err.localizedMessage ?: "error"}",
+                            "Could not check for updates: ${err.localizedMessage ?: "error"}",
+                        ),
+                    )
+                }
+                if (!silent) {
+                    showToast(VortexI18n.t("Error al comprobar actualizaciones", "Update check failed"))
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val rel = _state.value.updateAvailable ?: return
+        if (_state.value.updateDownloading) return
+        _state.update {
+            it.copy(
+                updateDownloading = true,
+                updateProgressPct = 0,
+                updateStatusText = VortexI18n.t("Descargando Vortex v${rel.version}…", "Downloading Vortex v${rel.version}…"),
+            )
+        }
+        scope.launch {
+            val res = updater.downloadAndInstallApk(
+                context = appContext,
+                downloadUrl = rel.downloadUrl,
+                currentVersion = BuildConfig.VERSION_NAME,
+                onProgress = { pct ->
+                    _state.update { it.copy(updateProgressPct = pct) }
+                },
+            )
+            res.onSuccess {
+                _state.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateStatusText = VortexI18n.t(
+                            "Instalador listo. Confirma la actualización en Android.",
+                            "Installer ready. Confirm the update on Android.",
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateStatusText = VortexI18n.t(
+                            "Error al descargar: ${err.localizedMessage ?: "error"}",
+                            "Download error: ${err.localizedMessage ?: "error"}",
+                        ),
+                    )
+                }
+                showToast(VortexI18n.t("No se pudo descargar la actualización", "Could not download update"))
+            }
+        }
     }
 
     fun release() {

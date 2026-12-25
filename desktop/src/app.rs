@@ -10,6 +10,7 @@ use rand::Rng;
 use crate::api::{
     AlbumPageData, ArtistPageData, CoreClient, CoreStatusInfo, DailyMix, LocalRootInfo, LyricLine,
     PlaylistEntry, PlaylistSummary, SearchBundle, SearchEntity, StatsSummary, TrackItem,
+    UpdateInfo,
 };
 use crate::audio::{
     linked_pitch_for_rate, moving_preset_from_str, moving_speed_from_str, AudioEngine,
@@ -419,6 +420,10 @@ pub enum Message {
     DeleteProfile(String),
     ToggleAskProfileOnLaunch,
     SetLanguage(Language),
+    CheckForUpdate(bool),
+    UpdateCheckFinished(bool, Result<Option<UpdateInfo>, String>),
+    InstallUpdate,
+    UpdateInstallFinished(Result<(), String>),
     Tick,
 }
 
@@ -568,6 +573,10 @@ pub struct VortexApp {
     toast_ticks: u16,
     pub core_ready: bool,
     pub status_info: CoreStatusInfo,
+    pub update_checking: bool,
+    pub update_installing: bool,
+    pub update_available: Option<UpdateInfo>,
+    pub update_status_msg: Option<String>,
     tools_auto_checked: bool,
     pending_share_link: Option<String>,
     pub anim_phase: f32,
@@ -778,6 +787,10 @@ impl VortexApp {
                 yt_dlp_ready: false,
                 ffmpeg_ready: false,
             },
+            update_checking: false,
+            update_installing: false,
+            update_available: None,
+            update_status_msg: None,
             tools_auto_checked: false,
             pending_share_link: std::env::args()
                 .skip(1)
@@ -1495,7 +1508,18 @@ impl VortexApp {
                 } else {
                     Task::none()
                 };
-                Task::batch([self.load_all_task(), self.prefetch_profile_avatars(), warm, share_task])
+                let update_task = if !self.config.offline_mode {
+                    self.update(Message::CheckForUpdate(true))
+                } else {
+                    Task::none()
+                };
+                Task::batch([
+                    self.load_all_task(),
+                    self.prefetch_profile_avatars(),
+                    warm,
+                    share_task,
+                    update_task,
+                ])
             }
             Message::CoreReady(Err(e)) => {
                 self.toast = Some(e);
@@ -4045,6 +4069,90 @@ impl VortexApp {
                     Language::En => "Language switched to English".into(),
                 });
                 Task::none()
+            }
+            Message::CheckForUpdate(silent) => {
+                if self.update_checking || self.update_installing {
+                    return Task::none();
+                }
+                let Some(c) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                self.update_checking = true;
+                if !silent {
+                    self.update_status_msg = Some("Comprobando…".into());
+                }
+                let cur_ver = env!("CARGO_PKG_VERSION").to_string();
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        api.check_for_update(&cur_ver).await
+                    },
+                    move |res| Message::UpdateCheckFinished(silent, res),
+                )
+            }
+            Message::UpdateCheckFinished(silent, res) => {
+                self.update_checking = false;
+                match res {
+                    Ok(Some(info)) => {
+                        let ver = info.version.clone();
+                        self.update_available = Some(info);
+                        self.update_status_msg = None;
+                        self.toast = Some(match self.config.language {
+                            Language::En => format!("New version Vortex v{ver} available (Settings → Updates)"),
+                            Language::Es => format!("Nueva versión Vortex v{ver} disponible (Ajustes → Actualizaciones)"),
+                        });
+                    }
+                    Ok(None) => {
+                        self.update_available = None;
+                        if !silent {
+                            self.update_status_msg = Some("Ya tienes la última versión instalada.".into());
+                            self.toast = Some("Ya tienes la última versión instalada.".into());
+                        }
+                    }
+                    Err(e) => {
+                        if !silent {
+                            self.update_status_msg = Some(format!("No se pudo comprobar actualizaciones: {e}"));
+                            self.toast = Some(format!("No se pudo comprobar actualizaciones: {e}"));
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::InstallUpdate => {
+                if self.update_installing {
+                    return Task::none();
+                }
+                let Some(upd) = self.update_available.clone() else {
+                    return Task::none();
+                };
+                let Some(c) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                self.update_installing = true;
+                self.update_status_msg = Some("Descargando actualización…".into());
+                self.toast = Some("Descargando actualización…".into());
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        api.download_and_run_update(&upd.download_url).await
+                    },
+                    Message::UpdateInstallFinished,
+                )
+            }
+            Message::UpdateInstallFinished(res) => {
+                self.update_installing = false;
+                match res {
+                    Ok(()) => {
+                        self.config.save();
+                        self.audio.stop();
+                        iced::exit()
+                    }
+                    Err(e) => {
+                        self.update_status_msg = Some(format!("Error al actualizar: {e}"));
+                        self.toast = Some(format!("Error al actualizar: {e}"));
+                        Task::none()
+                    }
+                }
             }
             Message::OpenProfileGate => {
                 self.config.snapshot_active_profile();

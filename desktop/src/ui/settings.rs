@@ -483,7 +483,7 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     let right_body: Element<'_, Message> = match app.settings_tab {
         SettingsTab::Language => language_pane(app, p),
         SettingsTab::Startup => startup_pane(app, p),
-        SettingsTab::Updates => updates_pane(p),
+        SettingsTab::Updates => updates_pane(app, p),
         SettingsTab::Playback => playback_pane(app, p),
         SettingsTab::BetweenSongs => between_songs_pane(app, p),
         SettingsTab::Sound => sound_pane(app, p),
@@ -790,29 +790,94 @@ fn network_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .into()
 }
 
-fn updates_pane<'a>(p: Palette) -> Element<'a, Message> {
-    column![
+fn updates_pane<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
+    let cur_ver = env!("CARGO_PKG_VERSION");
+    let badge_text = if let Some(ref upd) = app.update_available {
+        format!("v{} disponible", upd.version)
+    } else if app.update_checking {
+        "Comprobando…".to_string()
+    } else {
+        "Al día".to_string()
+    };
+
+    let mut col = column![
         txt_bold("Actualizaciones").size(24).color(p.ink),
         txt("Versión instalada de Vortex").size(13).color(p.ink3),
         Space::with_height(10),
         card_box(
-            row![
-                column![
-                    txt_semi("Vortex 1.0.0 (100 % Rust nativo)").size(15).color(p.ink),
-                    txt("Compilación nativa 100 % Rust con motor Vortex Core integrado y soporte AAC/Opus/FLAC/MP3.")
-                        .size(12)
-                        .color(p.ink3),
+            column![
+                row![
+                    column![
+                        txt_semi(format!("Vortex {cur_ver} (100 % Rust nativo)")).size(15).color(p.ink),
+                        txt("Compilación nativa 100 % Rust con motor Vortex Core integrado y soporte AAC/Opus/FLAC/MP3.")
+                            .size(12)
+                            .color(p.ink3),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    txt_med(badge_text).size(12).color(p.accent),
                 ]
-                .spacing(3)
-                .width(Length::Fill),
-                txt_med("Al día").size(12).color(p.accent),
+                .align_y(Alignment::Center),
+                Space::with_height(10),
+                row![
+                    button(
+                        txt_med(if app.update_checking {
+                            "Comprobando…"
+                        } else {
+                            "Buscar actualizaciones"
+                        })
+                        .size(12)
+                        .color(p.ink),
+                    )
+                    .padding([8, 14])
+                    .style(subtle_button_style(p, false, 14.0))
+                    .on_press(Message::CheckForUpdate(false)),
+                ]
+                .spacing(10),
             ]
-            .align_y(Alignment::Center),
+            .spacing(4),
             p,
         ),
     ]
-    .spacing(8)
-    .into()
+    .spacing(8);
+
+    if let Some(ref upd) = app.update_available {
+        let mut upd_col = column![
+            txt_bold("Nueva versión disponible").size(16).color(p.accent),
+            txt_semi(format!("Vortex v{}", upd.version)).size(14).color(p.ink),
+            txt("Se descargará el instalador, se actualizará Vortex sin perder tus perfiles ni playlists y se reabrirá automáticamente.")
+                .size(12)
+                .color(p.ink2),
+        ]
+        .spacing(5);
+
+        if !upd.notes.trim().is_empty() {
+            upd_col = upd_col
+                .push(Space::with_height(4))
+                .push(txt(upd.notes.clone()).size(11.5).color(p.ink3));
+        }
+
+        upd_col = upd_col.push(Space::with_height(8)).push(
+            button(
+                txt_semi(if app.update_installing {
+                    "Descargando actualización…"
+                } else {
+                    "Actualizar ahora"
+                })
+                .size(12.5)
+                .color(p.on_accent),
+            )
+            .padding([9, 18])
+            .style(accent_button_style(p, 14.0))
+            .on_press(Message::InstallUpdate),
+        );
+
+        col = col.push(card_box(upd_col, p));
+    } else if let Some(ref msg) = app.update_status_msg {
+        col = col.push(txt(msg.clone()).size(12).color(p.ink2));
+    }
+
+    col.into()
 }
 
 fn playback_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
@@ -1855,7 +1920,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 icons::vortex_logo(38.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.0.0").size(20).color(p.ink),
+                    txt_bold("Vortex 1.1.0").size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
                     txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)

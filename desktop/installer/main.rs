@@ -161,7 +161,7 @@ $sc3.Save()
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex'
 New-Item -Path $reg -Force | Out-Null
 Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Vortex'
-Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.0.0'
+Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.1.0'
 Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'sasukelol21'
 Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value $ico
 Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value $dest
@@ -191,16 +191,16 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
     let dest = install_dir()?;
     if !silent {
         let prompt = format!(
-            "¿Deseas instalar Vortex 1.0.0 en tu equipo?\n\n\
+            "¿Deseas instalar Vortex 1.1.0 en tu equipo?\n\n\
              Carpeta: {}\n\n\
-             • Reproductor 100 % Rust nativo con núcleo integrado (~55 MB RAM)\n\
+             • Reproductor 100 % Rust nativo con núcleo integrado (~65 MB RAM)\n\
              • Crea accesos directos en el Escritorio y Menú Inicio\n\
              • Registra enlaces vortex:// y desinstalador de Windows\n\
-             • Creado por sasukelol21",
+             • Actualizador integrado · Creado por sasukelol21",
             dest.display()
         );
         if msg_box(
-            "Instalador de Vortex 1.0.0",
+            "Instalador de Vortex 1.1.0",
             &prompt,
             MB_YESNO | MB_ICONINFORMATION,
         ) != IDYES
@@ -218,15 +218,20 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
 
 fn main() {
     let silent = std::env::args().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S"));
+    let relaunch = std::env::args().any(|a| a.eq_ignore_ascii_case("--relaunch"));
     match do_install(silent) {
         Ok(dest) => {
-            if !silent {
+            if silent && relaunch {
+                let _ = Command::new(dest.join("vortex.exe"))
+                    .current_dir(&dest)
+                    .spawn();
+            } else if !silent {
                 let done = format!(
-                    "¡Vortex 1.0.0 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
+                    "¡Vortex 1.1.0 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
                     dest.display()
                 );
                 if msg_box(
-                    "Vortex 1.0.0 instalado",
+                    "Vortex 1.1.0 instalado",
                     &done,
                     MB_YESNO | MB_ICONINFORMATION,
                 ) == IDYES

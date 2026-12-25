@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.vortex.music.BuildConfig
 import com.vortex.music.R
 import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ThemeMode
@@ -310,6 +311,92 @@ fun SettingsScreen(
             }
         }
 
+        // Updates card (1-click auto-updater from GitHub Releases)
+        item {
+            SettingsCard(palette) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr("Actualizaciones", "Updates"), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Vortex Mobile v${BuildConfig.VERSION_NAME}",
+                            color = palette.ink3,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.accent.copy(alpha = 0.22f))
+                            .clickable(enabled = !state.updateChecking && !state.updateDownloading) {
+                                controller.checkForUpdates(silent = false)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            if (state.updateChecking) tr("Comprobando…", "Checking…") else tr("Buscar", "Check"),
+                            color = palette.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                val avail = state.updateAvailable
+                if (avail != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.deep.copy(alpha = 0.6f))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            tr("Nueva versión v${avail.version} disponible", "New version v${avail.version} available"),
+                            color = palette.accent,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (avail.notes.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(avail.notes, color = palette.ink2, fontSize = 11.5.sp, lineHeight = 15.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.accent)
+                                .clickable(enabled = !state.updateDownloading) {
+                                    controller.downloadAndInstallUpdate()
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (state.updateDownloading) {
+                                    tr("Descargando… ${state.updateProgressPct}%", "Downloading… ${state.updateProgressPct}%")
+                                } else {
+                                    tr("Actualizar ahora a v${avail.version}", "Update now to v${avail.version}")
+                                },
+                                color = Color(0xFF0E0818),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
+                } else if (!state.updateStatusText.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.updateStatusText, color = palette.ink2, fontSize = 12.sp)
+                }
+            }
+        }
+
         // About card
         item {
             SettingsCard(palette) {
@@ -323,7 +410,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Vortex Mobile 1.0.9", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Vortex Mobile ${BuildConfig.VERSION_NAME}", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text(tr("Creado por sasukelol21", "Created by sasukelol21"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
