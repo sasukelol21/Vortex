@@ -241,7 +241,7 @@ pub fn track_context_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element
             let search_box = container(
                 row![
                     icons::search(13.0, p.ink3),
-                    text_input("Buscar una playlist", &app.playlist_picker_filter)
+                    text_input(&crate::i18n::t("Buscar una playlist"), &app.playlist_picker_filter)
                         .on_input(Message::PlaylistPickerFilterChanged)
                         .padding([5, 6])
                         .size(12)
@@ -386,7 +386,7 @@ pub fn track_context_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element
         }
         TrackMenuSub::Note => {
             let note_input = container(
-                text_input("Escribe una nota para esta canción…", &app.track_note_draft)
+                text_input(&crate::i18n::t("Escribe una nota para esta canción…"), &app.track_note_draft)
                     .on_input(Message::TrackNoteDraftChanged)
                     .on_submit(Message::SaveTrackNote)
                     .padding([7, 10])

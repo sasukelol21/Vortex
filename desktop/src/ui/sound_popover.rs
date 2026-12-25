@@ -792,7 +792,7 @@ fn eq_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     // Save custom preset row ("+ Guardar como preajuste")
     let save_row: Element<'a, Message> = if app.eq_naming_preset {
         row![
-            text_input("Nombre del preajuste…", &app.eq_preset_draft)
+            text_input(&crate::i18n::t("Nombre del preajuste…"), &app.eq_preset_draft)
                 .on_input(Message::EqPresetDraftChanged)
                 .on_submit(Message::SaveCustomEqPreset)
                 .padding([5, 10])
@@ -1160,7 +1160,7 @@ fn sleep_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
 
     let custom_min = app.sleep_custom_input.trim().parse::<u32>().ok().filter(|&m| (1..=720).contains(&m));
     let mut custom_row = row![
-        text_input("Minutos", &app.sleep_custom_input)
+        text_input(&crate::i18n::t("Minutos"), &app.sleep_custom_input)
             .on_input(Message::SleepCustomInputChanged)
             .on_submit(Message::SubmitCustomSleepTimer)
             .padding([6, 10])

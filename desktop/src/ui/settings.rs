@@ -41,7 +41,7 @@ fn settings_nav_style(p: Palette, active: bool) -> impl Fn(&iced::Theme, button:
 /// Sleek floating Nuvo-style "Crear playlist" modal opened from Biblioteca
 pub fn create_playlist_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let input = container(
-        text_input("Nombre de la playlist…", &app.new_playlist_name)
+        text_input(&crate::i18n::t("Nombre de la playlist…"), &app.new_playlist_name)
             .on_input(Message::NewPlaylistNameChanged)
             .on_submit(Message::CreatePlaylist)
             .padding([9, 12])

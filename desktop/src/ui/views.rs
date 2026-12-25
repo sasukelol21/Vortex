@@ -120,7 +120,7 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     if app.can_go_back() {
         left_nav = left_nav.push(Space::with_width(8)).push(
             button(
-                row![icons::chevron_left(14.0, p.ink), text("Atrás").size(12).color(p.ink)]
+                row![icons::chevron_left(14.0, p.ink), txt("Atrás").size(12).color(p.ink)]
                     .align_y(Alignment::Center)
                     .spacing(4),
             )
@@ -409,7 +409,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 Space::with_height(8),
                 row![
                     button(
-                        row![icons::folder_plus(15.0, p.on_accent), text("Añadir carpeta de música").size(13)]
+                        row![icons::folder_plus(15.0, p.on_accent), txt("Añadir carpeta de música").size(13)]
                             .align_y(Alignment::Center)
                             .spacing(8),
                     )
@@ -417,7 +417,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     .style(accent_button_style(p, 20.0))
                     .on_press(Message::PickLocalFolder),
                     button(
-                        row![icons::search(15.0, p.ink), text("Buscar o pegar enlace").size(13)]
+                        row![icons::search(15.0, p.ink), txt("Buscar o pegar enlace").size(13)]
                             .align_y(Alignment::Center)
                             .spacing(8),
                     )
@@ -425,7 +425,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     .style(subtle_button_style(p, false, 20.0))
                     .on_press(Message::Navigate(Screen::Search)),
                     button(
-                        row![icons::palette(15.0, p.ink), text("Temas morados").size(13)]
+                        row![icons::palette(15.0, p.ink), txt("Temas morados").size(13)]
                             .align_y(Alignment::Center)
                             .spacing(8),
                     )
@@ -1567,13 +1567,13 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .spacing(8),
             row![
                 icons::link(15.0, p.ink3),
-                text_input("Pega un enlace de YouTube, SoundCloud, Spotify, Apple Music, Deezer o TikTok…", &app.link_input)
+                text_input(&crate::i18n::t("Pega un enlace de YouTube, SoundCloud, Spotify, Apple Music, Deezer o TikTok…"), &app.link_input)
                     .on_input(Message::LinkInputChanged)
                     .on_submit(Message::SubmitLink)
                     .padding(9)
                     .size(13)
                     .width(Length::Fill),
-                button(text("Abrir enlace").size(13))
+                button(txt("Abrir enlace").size(13))
                     .padding([9, 16])
                     .style(accent_button_style(p, 10.0))
                     .on_press(Message::SubmitLink),
@@ -1606,7 +1606,7 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 text(format!("{} resultados", app.search_results.len())).size(15).color(p.ink2),
                 horizontal_space(),
-                button(text("Reproducir todo").size(12))
+                button(txt("Reproducir todo").size(12))
                     .padding([6, 14])
                     .style(accent_button_style(p, 14.0))
                     .on_press(Message::PlayFromList(app.search_results.clone(), 0)),
@@ -1618,7 +1618,7 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let is_liked = app.is_liked(&tr.id);
             let cover = app.cover_cache.get(&tr.id);
             let add_pl_btn = app.selected_playlist_id.as_ref().map(|pid| {
-                button(text("+Lista").size(11))
+                button(txt("+Lista").size(11))
                     .padding([6, 9])
                     .style(subtle_button_style(p, false, 8.0))
                     .on_press(Message::AddTrackToPlaylist(pid.clone(), tr.clone()))
@@ -1693,7 +1693,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         container(
             row![
                 icons::search(13.0, p.ink3),
-                text_input("Buscar en tu biblioteca", &app.library_filter)
+                text_input(&crate::i18n::t("Buscar en tu biblioteca"), &app.library_filter)
                     .on_input(Message::LibraryFilterChanged)
                     .padding([4, 6])
                     .size(12)
@@ -1725,7 +1725,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .style(subtle_button_style(p, false, 16.0))
             .on_press(Message::OpenImportModal),
         button(
-            row![icons::plus(13.0, p.deep), text("Crear playlist").size(12).color(p.deep)]
+            row![icons::plus(13.0, p.deep), txt_med("Crear playlist").size(12).color(p.deep)]
                 .align_y(Alignment::Center)
                 .spacing(5),
         )
@@ -1852,7 +1852,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let mut col = column![].spacing(4);
             if filtered.is_empty() {
                 col = col.push(
-                    text("No hay canciones locales todavía. Pulsa «Añadir carpeta» para escanear tu música.")
+                    txt("No hay canciones locales todavía. Pulsa «Añadir carpeta» para escanear tu música.")
                         .size(14)
                         .color(p.ink3),
                 );
@@ -1880,7 +1880,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let owned_list: Vec<TrackItem> = filtered.iter().map(|t| (*t).clone()).collect();
             let mut col = column![].spacing(4);
             if filtered.is_empty() {
-                col = col.push(text("Todavía no tienes canciones en Me gusta.").size(14).color(p.ink3));
+                col = col.push(txt("Todavía no tienes canciones en Me gusta.").size(14).color(p.ink3));
             } else {
                 for (idx, tr) in filtered.into_iter().enumerate() {
                     let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
@@ -1913,7 +1913,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let mut grid = column![].spacing(16);
             if list.is_empty() {
                 grid = grid.push(
-                    container(text("Añade carpetas de música para ver tus álbumes en cuadrícula.").size(14).color(p.ink3))
+                    container(txt("Añade carpetas de música para ver tus álbumes en cuadrícula.").size(14).color(p.ink3))
                         .padding(24)
                         .width(Length::Fill)
                         .style(glass_card_style(p)),
@@ -1954,7 +1954,7 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let mut col = column![].spacing(8);
             if app.local_roots.is_empty() {
                 col = col.push(
-                    container(text("No has añadido carpetas locales todavía.").size(14).color(p.ink3))
+                    container(txt("No has añadido carpetas locales todavía.").size(14).color(p.ink3))
                         .padding(20)
                         .width(Length::Fill)
                         .style(glass_card_style(p)),
@@ -2026,13 +2026,13 @@ fn lib_tab<'a>(label: &'a str, tab: LibraryTab, active: LibraryTab, p: Palette) 
 pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let create_bar = container(
         row![
-            text_input("Nombre de nueva playlist…", &app.new_playlist_name)
+            text_input(&crate::i18n::t("Nombre de nueva playlist…"), &app.new_playlist_name)
                 .on_input(Message::NewPlaylistNameChanged)
                 .on_submit(Message::CreatePlaylist)
                 .padding(10)
                 .size(13)
                 .width(Length::Fill),
-            button(text("+ Crear playlist").size(13))
+            button(txt("+ Crear playlist").size(13))
                 .padding([10, 16])
                 .style(accent_button_style(p, 16.0))
                 .on_press(Message::CreatePlaylist),
@@ -2049,7 +2049,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     let mut left_list = column![txt_bold("Tus playlists").size(18).color(p.ink)].spacing(6);
     if app.playlists.is_empty() {
-        left_list = left_list.push(text("Crea tu primera playlist arriba.").size(13).color(p.ink3));
+        left_list = left_list.push(txt("Crea tu primera playlist arriba.").size(13).color(p.ink3));
     } else {
         for pl in &app.playlists {
             let active = app.selected_playlist_id.as_deref() == Some(pl.id.as_str());
@@ -2090,7 +2090,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 txt_bold(title).size(20).color(p.ink),
                 horizontal_space(),
-                button(text("Reproducir todo").size(12))
+                button(txt("Reproducir todo").size(12))
                     .padding([7, 14])
                     .style(accent_button_style(p, 14.0))
                     .on_press(Message::PlayFromList(tracks.clone(), 0)),
@@ -2099,7 +2099,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         );
         if app.selected_playlist_items.is_empty() {
             right_items = right_items.push(
-                text("Esta playlist está vacía. Busca canciones y pulsa «+Lista» para añadirlas.")
+                txt("Esta playlist está vacía. Busca canciones y pulsa «+Lista» para añadirlas.")
                     .size(13)
                     .color(p.ink3),
             );
@@ -2125,7 +2125,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             }
         }
     } else {
-        right_items = right_items.push(text("Selecciona una playlist a la izquierda.").size(14).color(p.ink3));
+        right_items = right_items.push(txt("Selecciona una playlist a la izquierda.").size(14).color(p.ink3));
     }
 
     let split = row![
@@ -2176,7 +2176,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let mut top_tracks_col = column![txt_bold("Canciones más escuchadas").size(18).color(p.ink)].spacing(6);
     if app.stats.top_tracks.is_empty() {
         top_tracks_col = top_tracks_col.push(
-            text("Escucha canciones al menos 30 s o hasta el final para ver tu top aquí.")
+            txt("Escucha canciones al menos 30 s o hasta el final para ver tu top aquí.")
                 .size(13)
                 .color(p.ink3),
         );
@@ -2217,7 +2217,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     let mut top_artists_col = column![txt_bold("Artistas más escuchados").size(18).color(p.ink)].spacing(6);
     if app.stats.top_artists.is_empty() {
-        top_artists_col = top_artists_col.push(text("Sin datos de artistas todavía.").size(13).color(p.ink3));
+        top_artists_col = top_artists_col.push(txt("Sin datos de artistas todavía.").size(13).color(p.ink3));
     } else {
         for (idx, (name, plays, ms)) in app.stats.top_artists.iter().enumerate() {
             let mins = ms / 60_000;
@@ -2305,7 +2305,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                 button(
                     row![
                         icons::play(13.0, p.deep),
-                        text("Reproducir todo").size(13).color(p.deep),
+                        txt_semi("Reproducir todo").size(13).color(p.deep),
                     ]
                     .align_y(Alignment::Center)
                     .spacing(7),
@@ -2329,7 +2329,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
             container(
                 row![
                     icons::search(13.0, p.ink3),
-                    text_input("Buscar en esta playlist", &app.playlist_filter)
+                    text_input(&crate::i18n::t("Buscar en esta playlist"), &app.playlist_filter)
                         .on_input(Message::PlaylistFilterChanged)
                         .padding([4, 6])
                         .size(12)
@@ -2357,7 +2357,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                 ..Default::default()
             }),
             button(
-                row![icons::plus(13.0, p.ink), text("Añadir a la cola").size(12).color(p.ink)]
+                row![icons::plus(13.0, p.ink), txt("Añadir a la cola").size(12).color(p.ink)]
                     .align_y(Alignment::Center)
                     .spacing(6),
             )
@@ -2375,7 +2375,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
     let mut rows_col = column![].spacing(2);
     if app.selected_playlist_items.is_empty() {
         rows_col = rows_col.push(
-            text("Esta playlist está vacía.")
+            txt("Esta playlist está vacía.")
                 .size(14)
                 .color(p.ink3),
         );
@@ -2592,7 +2592,7 @@ pub fn mix_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             container(
                 row![
                     icons::search(13.0, p.ink3),
-                    text_input("Buscar en este mix", &app.playlist_filter)
+                    text_input(&crate::i18n::t("Buscar en este mix"), &app.playlist_filter)
                         .on_input(Message::PlaylistFilterChanged)
                         .padding([4, 6])
                         .size(12)
@@ -3647,7 +3647,7 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
         });
         left_col = left_col
             .push(Space::with_height(10))
-            .push(text("Mejor resultado").size(11).color(p.ink3))
+            .push(txt("Mejor resultado").size(11).color(p.ink3))
             .push(top_card);
     }
 
@@ -3656,12 +3656,12 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
 
     if q.len() < 2 {
         right_col = right_col.push(
-            text("Escribe para buscar canciones, artistas, álbumes o pega un enlace…")
+            txt("Escribe para buscar canciones, artistas, álbumes o pega un enlace…")
                 .size(13)
                 .color(p.ink3),
         );
     } else if app.searching && app.search_results.is_empty() && app.search_entities.is_empty() {
-        right_col = right_col.push(text("Buscando en YouTube Music y SoundCloud…").size(13).color(p.ink3));
+        right_col = right_col.push(txt("Buscando en YouTube Music y SoundCloud…").size(13).color(p.ink3));
     } else {
         let show_songs = matches!(app.palette_filter, PaletteFilter::All | PaletteFilter::Songs);
         let song_limit = if app.palette_filter == PaletteFilter::Songs { 7 } else { 4 };
@@ -3792,7 +3792,7 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
             if !ent_rows.is_empty() {
                 right_col = right_col
                     .push(Space::with_height(6))
-                    .push(text("Artistas, álbumes y playlists").size(11).color(p.ink3));
+                    .push(txt("Artistas, álbumes y playlists").size(11).color(p.ink3));
                 for r in ent_rows {
                     right_col = right_col.push(r);
                 }
@@ -3819,13 +3819,13 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     let hint_bar = container(
         row![
             text("Enter").size(11).color(p.ink),
-            text("abrir").size(11).color(p.ink3),
+            txt("abrir").size(11).color(p.ink3),
             Space::with_width(12),
             text("Tab").size(11).color(p.ink),
-            text("siguiente filtro").size(11).color(p.ink3),
+            txt("siguiente filtro").size(11).color(p.ink3),
             horizontal_space(),
             text("Esc").size(11).color(p.ink),
-            text("cerrar").size(11).color(p.ink3),
+            txt("cerrar").size(11).color(p.ink3),
         ]
         .spacing(5)
         .align_y(Alignment::Center),
@@ -3935,7 +3935,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             txt(&tr.artist).size(14).color(p.ink2),
             Space::with_height(12),
             button(
-                row![icons::refresh(14.0, p.ink2), text("Recargar letra").size(12).color(p.ink2)]
+                row![icons::refresh(14.0, p.ink2), txt("Recargar letra").size(12).color(p.ink2)]
                     .align_y(Alignment::Center)
                     .spacing(6),
             )
@@ -3968,7 +3968,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     let mut lines_col = column![].spacing(14).padding([24, 16]);
     if app.lyrics_loading {
-        lines_col = lines_col.push(text("Buscando letra sincronizada…").size(18).color(p.ink3));
+        lines_col = lines_col.push(txt("Buscando letra sincronizada…").size(18).color(p.ink3));
     } else if app.lyrics.is_empty() {
         lines_col = lines_col.push(
             text(if app.current_track().is_some() {
@@ -4033,7 +4033,7 @@ pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let top = row![
         column![
             txt_bold("Ecualizador de 10 bandas").size(28).color(p.ink),
-            text("Diez bandas DSP biquad nativas en Rust sobre espectro en vivo").size(13).color(p.ink3),
+            txt("Diez bandas DSP biquad nativas en Rust sobre espectro en vivo").size(13).color(p.ink3),
         ]
         .spacing(4),
         horizontal_space(),
@@ -4041,7 +4041,7 @@ pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .padding([8, 16])
             .style(toggle_accent_button_style(p, app.config.eq_enabled, 16.0))
             .on_press(Message::ToggleEq),
-        button(text("Restablecer").size(13))
+        button(txt("Restablecer").size(13))
             .padding([8, 14])
             .style(subtle_button_style(p, false, 16.0))
             .on_press(Message::ApplyEqPreset("Plano".into(), [0.0; 10])),
@@ -4049,7 +4049,7 @@ pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .spacing(10);
 
-    let mut preset_rows = column![text("Preajustes").size(14).color(p.ink2)].spacing(8);
+    let mut preset_rows = column![txt_semi("Preajustes").size(14).color(p.ink2)].spacing(8);
     for chunk in EQ_PRESETS.chunks(6) {
         let mut r = row![].spacing(8);
         for &(name, bands) in chunk {
@@ -4094,7 +4094,7 @@ pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let speed_box = container(
         row![
             column![
-                text("Velocidad y tono").size(15).color(p.ink),
+                txt_semi("Velocidad y tono").size(15).color(p.ink),
                 text(format!("{:.2}× (slowed / normal / nightcore)", app.config.speed))
                     .size(12)
                     .color(p.ink3),
@@ -4141,7 +4141,7 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let header = row![
         column![
             txt_bold("Tema").size(28).color(p.ink),
-            text("Colores de la app, claro u oscuro y 7 variaciones de morado").size(13).color(p.ink3),
+            txt("Colores de la app, claro u oscuro y 7 variaciones de morado").size(13).color(p.ink3),
         ]
         .spacing(4),
         horizontal_space(),
@@ -4172,8 +4172,8 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         header,
         container(
             column![
-                text("Variaciones de morado").size(16).color(p.accent),
-                text("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
+                txt_semi("Variaciones de morado").size(16).color(p.accent),
+                txt("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
                 Space::with_height(8),
                 theme_tile_grid(&purples, app.config.theme, app.config.mode, p),
             ]
@@ -4184,7 +4184,7 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         .style(glass_card_style(p)),
         container(
             column![
-                text("Otros estilos").size(16).color(p.ink),
+                txt_semi("Otros estilos").size(16).color(p.ink),
                 Space::with_height(8),
                 theme_tile_grid(&others, app.config.theme, app.config.mode, p),
             ]
@@ -4263,7 +4263,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 icons::vortex_logo(34.0, p.accent),
                 column![
                     txt_bold("Vortex 1.0.0").size(24).color(p.ink),
-                    text("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
+                    txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),
                 ]
@@ -4272,7 +4272,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .align_y(Alignment::Center)
             .spacing(12),
             Space::with_height(10),
-            text("Estado del motor y herramientas").size(15).color(p.accent),
+            txt_semi("Estado del motor y herramientas").size(15).color(p.accent),
             text(format!(
                 "• Vortex Core: {}",
                 if app.status_info.healthy { "Activo y conectado" } else { "Iniciando…" }
@@ -4293,7 +4293,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .color(p.ink),
             Space::with_height(8),
             row![
-                button(text("Descargar / actualizar yt-dlp").size(12))
+                button(txt("Descargar / actualizar yt-dlp").size(12))
                     .padding([8, 14])
                     .style(subtle_button_style(p, false, 14.0))
                     .on_press(Message::DownloadTool("yt-dlp".into())),
@@ -4309,7 +4309,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let license = container(
         column![
             txt_bold("Licencia y autoría").size(18).color(p.ink),
-            text("Copyright (C) 2026 sasukelol21 · Todos los derechos reservados (Source-Available).")
+            txt("Copyright (C) 2026 sasukelol21 · Todos los derechos reservados (Source-Available).")
                 .size(13)
                 .color(p.ink2),
             Space::with_height(4),
@@ -4317,7 +4317,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 .size(13)
                 .color(p.accent),
             Space::with_height(4),
-            text("Código visible públicamente para transparencia y uso personal. Sin redistribución ni uso comercial sin permiso.")
+            txt("Código visible públicamente para transparencia y uso personal. Sin redistribución ni uso comercial sin permiso.")
                 .size(12)
                 .color(p.ink3),
         ]
@@ -4338,9 +4338,9 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 pub fn queue_panel(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let mut col = column![
         row![
-            text("Cola de reproducción").size(15).color(p.ink),
+            txt_semi("Cola de reproducción").size(15).color(p.ink),
             horizontal_space(),
-            button(text("Limpiar").size(11))
+            button(txt("Limpiar").size(11))
                 .padding([4, 10])
                 .style(subtle_button_style(p, false, 10.0))
                 .on_press(Message::ClearQueue),
@@ -4350,7 +4350,7 @@ pub fn queue_panel(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .spacing(8);
 
     if app.queue.is_empty() {
-        col = col.push(text("La cola está vacía.").size(13).color(p.ink3));
+        col = col.push(txt("La cola está vacía.").size(13).color(p.ink3));
     } else {
         for (idx, tr) in app.queue.iter().enumerate() {
             let active = app.queue_index == Some(idx);
