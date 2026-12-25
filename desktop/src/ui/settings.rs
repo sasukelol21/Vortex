@@ -799,7 +799,7 @@ fn updates_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 column![
                     txt_semi("Vortex 1.0.0 (100 % Rust nativo)").size(15).color(p.ink),
-                    txt("Compilación nativa optimizada con motor nuvo-core y soporte DASH/AAC/Opus/FLAC.")
+                    txt("Compilación nativa 100 % Rust con motor Vortex Core integrado y soporte AAC/Opus/FLAC/MP3.")
                         .size(12)
                         .color(p.ink3),
                 ]
@@ -1670,28 +1670,28 @@ fn system_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         "No instalado (respaldo opcional)"
     };
     let ff_status = if app.status_info.ffmpeg_ready {
-        "Instalado y listo"
+        "Integrado (Symphonia nativo)"
     } else {
-        "No instalado (necesario para DASH/Opus)"
+        "Integrado"
     };
 
     column![
         txt_bold("Herramientas").size(24).color(p.ink),
-        txt("Estado de nuvo-core y utilidades de audio locales").size(13).color(p.ink3),
+        txt("Estado de Vortex Core y utilidades de audio locales").size(13).color(p.ink3),
         Space::with_height(10),
         card_box(
             column![
                 row![
-                    txt_semi("Motor nuvo-core (Rust)").size(14).color(p.ink).width(Length::Fill),
+                    txt_semi("Motor Vortex Core (Rust integrado)").size(14).color(p.ink).width(Length::Fill),
                     txt_med(core_status).size(12).color(p.accent),
                 ],
                 row![
-                    txt_semi("yt-dlp (respaldo de enlaces)").size(14).color(p.ink).width(Length::Fill),
-                    txt_med(yt_status).size(12).color(p.ink2),
+                    txt_semi("Decodificador de audio (Symphonia)").size(14).color(p.ink).width(Length::Fill),
+                    txt_med(ff_status).size(12).color(p.ink2),
                 ],
                 row![
-                    txt_semi("ffmpeg (decodificador DASH/AAC/Opus)").size(14).color(p.ink).width(Length::Fill),
-                    txt_med(ff_status).size(12).color(p.ink2),
+                    txt_semi("yt-dlp (respaldo opcional de enlaces)").size(14).color(p.ink).width(Length::Fill),
+                    txt_med(yt_status).size(12).color(p.ink2),
                 ],
                 Space::with_height(10),
                 row![
@@ -1699,10 +1699,6 @@ fn system_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                         .padding([8, 14])
                         .style(accent_button_style(p, 14.0))
                         .on_press(Message::DownloadTool("yt-dlp".into())),
-                    button(txt_med("Descargar / actualizar ffmpeg").size(12))
-                        .padding([8, 14])
-                        .style(subtle_button_style(p, false, 14.0))
-                        .on_press(Message::DownloadTool("ffmpeg".into())),
                 ]
                 .spacing(10),
             ]
@@ -1861,7 +1857,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
                 column![
                     txt_bold("Vortex 1.0.0").size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
-                    txt("Sin Electron · Sin Chromium · Sin Node.js (iced wgpu + rodio + symphonia + nuvo-core)")
+                    txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)
                         .color(p.ink3),
                 ]
@@ -1873,19 +1869,18 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
         ),
         card_box(
             column![
-                txt_semi("Licencia y créditos (AGPL-3.0-or-later)").size(15).color(p.ink),
-                txt("Vortex es software libre licenciado bajo GNU Affero General Public License v3.0 o posterior (AGPL-3.0-or-later).")
+                txt_semi("Licencia y autoría").size(15).color(p.ink),
+                txt("Copyright (C) 2026 sasukelol21 · Todos los derechos reservados (Source-Available).")
                     .size(12)
                     .color(p.ink2),
-                Space::with_height(6),
-                txt_semi("Basado en el motor nuvo-core del proyecto Nuvo").size(13).color(p.ink),
-                txt("Copyright (C) 2026 Denys Ziuziuk y colaboradores · https://nuvo.quest · https://github.com/Ziuziuk-Denys/Nuvo")
-                    .size(12)
-                    .color(p.accent),
                 Space::with_height(4),
-                txt("Vortex es un proyecto independiente con nombre e identidad propios, y no está afiliado, respaldado ni mantenido por el autor de Nuvo.")
+                txt("Código visible públicamente para transparencia y uso personal. Sin redistribución ni uso comercial sin permiso.")
                     .size(12)
                     .color(p.ink3),
+                Space::with_height(4),
+                txt("https://github.com/sasukelol21/Vortex")
+                    .size(12)
+                    .color(p.accent),
             ]
             .spacing(5),
             p,

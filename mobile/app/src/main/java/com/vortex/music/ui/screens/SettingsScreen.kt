@@ -289,7 +289,7 @@ fun SettingsScreen(
             }
         }
 
-        // About & AGPL-3.0 Attribution card
+        // About card
         item {
             SettingsCard(palette) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

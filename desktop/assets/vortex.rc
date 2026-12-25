@@ -17,7 +17,7 @@ BEGIN
       VALUE "FileDescription", "Vortex"
       VALUE "FileVersion", "1.0.0.0"
       VALUE "InternalName", "Vortex"
-      VALUE "LegalCopyright", "Copyright (C) 2026 sasukelol21 - AGPL-3.0-or-later (nuvo-core: Denys Ziuziuk)"
+      VALUE "LegalCopyright", "Copyright (C) 2026 sasukelol21. All rights reserved."
       VALUE "OriginalFilename", "vortex.exe"
       VALUE "ProductName", "Vortex"
       VALUE "ProductVersion", "1.0.0"

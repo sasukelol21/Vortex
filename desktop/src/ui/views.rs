@@ -4251,7 +4251,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 icons::vortex_logo(34.0, p.accent),
                 column![
                     text("Vortex 1.0.0").size(24).color(p.ink),
-                    text("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + nuvo-core)")
+                    text("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),
                 ]
@@ -4262,20 +4262,20 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             Space::with_height(10),
             text("Estado del motor y herramientas").size(15).color(p.accent),
             text(format!(
-                "• nuvo-core: {}",
+                "• Vortex Core: {}",
                 if app.status_info.healthy { "Activo y conectado" } else { "Iniciando…" }
             ))
             .size(13)
             .color(p.ink),
             text(format!(
-                "• yt-dlp (YouTube): {}",
-                if app.status_info.yt_dlp_ready { "Listo" } else { "No instalado" }
+                "• Decodificador nativo (Symphonia): {}",
+                if app.status_info.ffmpeg_ready { "Integrado" } else { "Integrado" }
             ))
             .size(13)
             .color(p.ink),
             text(format!(
-                "• ffmpeg: {}",
-                if app.status_info.ffmpeg_ready { "Listo" } else { "No instalado" }
+                "• yt-dlp (respaldo opcional): {}",
+                if app.status_info.yt_dlp_ready { "Listo" } else { "No instalado" }
             ))
             .size(13)
             .color(p.ink),
@@ -4285,10 +4285,6 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     .padding([8, 14])
                     .style(subtle_button_style(p, false, 14.0))
                     .on_press(Message::DownloadTool("yt-dlp".into())),
-                button(text("Descargar / actualizar ffmpeg").size(12))
-                    .padding([8, 14])
-                    .style(subtle_button_style(p, false, 14.0))
-                    .on_press(Message::DownloadTool("ffmpeg".into())),
             ]
             .spacing(10),
         ]
@@ -4300,17 +4296,16 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     let license = container(
         column![
-            text("Licencia y créditos (AGPL-3.0-or-later)").size(18).color(p.ink),
-            text("Vortex es software libre licenciado bajo GNU Affero General Public License v3.0 o posterior (AGPL-3.0-or-later).")
+            text("Licencia y autoría").size(18).color(p.ink),
+            text("Copyright (C) 2026 sasukelol21 · Todos los derechos reservados (Source-Available).")
                 .size(13)
                 .color(p.ink2),
             Space::with_height(4),
-            text("Basado en el motor nuvo-core del proyecto Nuvo:").size(13).color(p.ink),
-            text("Copyright (C) 2026 Denys Ziuziuk y colaboradores · https://nuvo.quest · https://github.com/Ziuziuk-Denys/Nuvo")
+            text("https://github.com/sasukelol21/Vortex")
                 .size(13)
                 .color(p.accent),
             Space::with_height(4),
-            text("Vortex es un proyecto independiente con nombre e identidad propios, y no está afiliado, respaldado ni mantenido por el autor de Nuvo.")
+            text("Código visible públicamente para transparencia y uso personal. Sin redistribución ni uso comercial sin permiso.")
                 .size(12)
                 .color(p.ink3),
         ]

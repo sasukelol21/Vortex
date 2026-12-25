@@ -19,7 +19,7 @@ use crate::config::{
     AppConfig, CustomEqPreset, GraphicsBackend, HomeLayout, NotchExpand, NotchMode, NotchPosition,
     RecentSearchItem, RepeatMode, TempoProfile, TrackMoment, UserProfile,
 };
-use crate::core_host::{CoreConnection, CoreHost};
+use crate::vortex_core::VortexCore;
 use crate::i18n::{self, Language};
 use crate::smtc::{SmtcAction, SmtcController, SmtcMetadata};
 use crate::theme::{ThemeId, ThemeMode};
@@ -559,8 +559,7 @@ pub struct VortexApp {
     last_tick: std::time::Instant,
     listened_ms_cur: u64,
     play_reported_cur: bool,
-    _core_host: Option<CoreHost>,
-    core_conn: Option<Arc<CoreConnection>>,
+    core_conn: Option<Arc<VortexCore>>,
     audio: AudioEngine,
     smtc: SmtcController,
 }
@@ -583,12 +582,9 @@ impl VortexApp {
             moving_speed_from_str(&config.moving_speed),
         );
 
-        let (host, conn, startup_err) = match CoreHost::spawn() {
-            Ok(h) => {
-                let c = h.shared_conn();
-                (Some(h), Some(c), None)
-            }
-            Err(e) => (None, None, Some(e)),
+        let (conn, startup_err) = match VortexCore::new(&config.active_profile_id) {
+            Ok(c) => (Some(Arc::new(c)), None),
+            Err(e) => (None, Some(e)),
         };
 
         let app_icon = load_app_icon();
@@ -768,7 +764,6 @@ impl VortexApp {
             last_tick: std::time::Instant::now(),
             listened_ms_cur: 0,
             play_reported_cur: false,
-            _core_host: host,
             core_conn: conn.clone(),
             audio,
             smtc,
@@ -1337,34 +1332,9 @@ impl VortexApp {
                 Task::none()
             }
             Message::StatusLoaded(info) => {
-                let mut tasks = Vec::new();
-                if !self.tools_auto_checked && !self.config.offline_mode && info.healthy {
-                    self.tools_auto_checked = true;
-                    if let Some(conn) = self.core_conn.clone() {
-                        let mut missing: Vec<&'static str> = Vec::new();
-                        if !info.yt_dlp_ready {
-                            missing.push("yt-dlp");
-                        }
-                        if !info.ffmpeg_ready {
-                            missing.push("ffmpeg");
-                        }
-                        if !missing.is_empty() {
-                            self.toast = Some("Preparando componentes de audio en segundo plano…".into());
-                            tasks.push(Task::perform(
-                                async move {
-                                    let api = CoreClient::new(conn);
-                                    for name in missing {
-                                        let _ = api.download_tool(name).await;
-                                    }
-                                    api.status_info().await
-                                },
-                                Message::StatusLoaded,
-                            ));
-                        }
-                    }
-                }
+                self.tools_auto_checked = true;
                 self.status_info = info;
-                Task::batch(tasks)
+                Task::none()
             }
             Message::InitialDataLoaded {
                 local,
@@ -2012,10 +1982,9 @@ impl VortexApp {
                             }
                         };
 
-                        // Rank ALL sources (Local + YouTube Music + Videos + SoundCloud) together
-                        // using nuvo-core's exact Rust `/v1/match/rank` engine!
+                        // Rank ALL sources (Local + YouTube Music + Videos + SoundCloud) natively in Rust
                         bundle.songs = api
-                            .rank_songs_nuvo(&q, &local_all, &yt_songs, &sc_hits)
+                            .rank_songs(&q, &local_all, &yt_songs, &sc_hits)
                             .await;
 
                         if bundle.songs.is_empty() && bundle.entities.is_empty() {
@@ -4036,6 +4005,9 @@ impl VortexApp {
                 self.update(Message::SelectProfile(new_id))
             }
             Message::DeleteProfile(pid) => {
+                if let Some(c) = &self.core_conn {
+                    c.delete_profile_data(&pid);
+                }
                 self.config.profiles.retain(|pr| pr.id != pid);
                 self.config.ensure_default_profile();
                 if self.config.profiles.is_empty() {
@@ -4047,7 +4019,10 @@ impl VortexApp {
             Message::SelectProfile(pid) => {
                 self.config.snapshot_active_profile();
                 if let Some(prof) = self.config.profiles.iter().find(|pr| pr.id == pid).cloned() {
-                    self.config.active_profile_id = prof.id;
+                    self.config.active_profile_id = prof.id.clone();
+                    if let Some(c) = &self.core_conn {
+                        c.set_active_profile(&prof.id);
+                    }
                     self.config.theme = prof.theme;
                     self.config.mode = prof.mode;
                     self.config.home_layout = prof.home_layout;
@@ -4058,6 +4033,8 @@ impl VortexApp {
                     self.config.speed = prof.speed;
                     self.eq_display_gains = prof.eq_bands;
                     self.home_layout_lens_pos = prof.home_layout.index() as f32;
+                    self.selected_playlist_id = None;
+                    self.selected_playlist_items.clear();
                     self.sync_audio_dsp();
                     self.config.save();
                     self.toast = Some(format!("Perfil activo: {}", prof.name));
@@ -4067,7 +4044,7 @@ impl VortexApp {
                 self.show_profile_gate = false;
                 self.screen_dir = TransitionDir::Rise;
                 self.screen_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
-                Task::none()
+                self.load_all_task()
             }
             Message::Tick => {
                 // Real wall-clock dt so adaptive FPS (60 Hz active / 10 Hz calm / 4 Hz idle / 2 Hz bg)

@@ -56,11 +56,7 @@ fn stop_existing() {
         .args(["/F", "/IM", "vortex.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
-    let _ = Command::new("taskkill")
-        .args(["/F", "/IM", "nuvo-core.exe"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(std::time::Duration::from_millis(400));
 }
 
 fn extract_payload(dest: &Path) -> Result<(), String> {
@@ -102,7 +98,7 @@ if (-not $Silent) {
     )
     if ($res -ne "Yes") { exit 0 }
 }
-Stop-Process -Name "vortex","nuvo-core" -Force -ErrorAction SilentlyContinue
+Stop-Process -Name "vortex" -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $desktop = [Environment]::GetFolderPath("Desktop")
 Remove-Item (Join-Path $desktop "Vortex.lnk") -Force -ErrorAction SilentlyContinue
@@ -166,12 +162,12 @@ $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex'
 New-Item -Path $reg -Force | Out-Null
 Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Vortex'
 Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.0.0'
-Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'Vortex (basado en Nuvo)'
+Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'sasukelol21'
 Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value $ico
 Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value $dest
 Set-ItemProperty -Path $reg -Name 'UninstallString' -Value "`"$uninst`""
 Set-ItemProperty -Path $reg -Name 'QuietUninstallString' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dest 'Uninstall-Vortex.ps1')`" -Silent"
-Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value 55000
+Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value 25000
 Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1
 Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1
 
@@ -197,10 +193,10 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
         let prompt = format!(
             "¿Deseas instalar Vortex 1.0.0 en tu equipo?\n\n\
              Carpeta: {}\n\n\
-             • Reproductor 100 % Rust nativo (~70 MB RAM)\n\
+             • Reproductor 100 % Rust nativo con núcleo integrado (~55 MB RAM)\n\
              • Crea accesos directos en el Escritorio y Menú Inicio\n\
              • Registra enlaces vortex:// y desinstalador de Windows\n\
-             • Licencia AGPL-3.0-or-later (incluye créditos de Nuvo)",
+             • Creado por sasukelol21",
             dest.display()
         );
         if msg_box(

@@ -4,12 +4,12 @@ mod api;
 mod app;
 mod audio;
 mod config;
-mod core_host;
 mod i18n;
 mod share;
 mod smtc;
 mod theme;
 mod ui;
+mod vortex_core;
 
 use std::borrow::Cow;
 use std::path::Path;

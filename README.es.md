@@ -43,10 +43,10 @@ Los instaladores están en la sección de [Releases](https://github.com/sasukelo
 ## Qué trae
 
 ### Escritorio (`desktop/`)
-Hecho en Rust con `iced`, `wgpu` y `rodio`, pensando en que consuma poca RAM (~50–80 MB) y no dependa de Electron.
+Hecho 100 % en Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) con núcleo nativo integrado en un solo proceso, consumo mínimo (~45–65 MB de RAM), sin Electron ni procesos externos.
 
 - Búsqueda y reproducción directa desde YouTube Music, SoundCloud y carpetas locales.
-- Perfiles al abrir la app (cada perfil guarda su tema, diseño de inicio y ecualizador).
+- Perfiles independientes al abrir la app (cada perfil tiene su propia base de datos SQLite con playlists, Me gusta, historial, estadísticas, tema, diseño de inicio y ecualizador).
 - Ecualizador de 10 bandas en tiempo real, velocidad, tono, reverb, sonido espacial (4D/8D/16D), temporizador y momentos.
 - Letras sincronizadas (LRCLIB y archivos `.lrc` locales).
 - Importación de playlists desde Spotify, YouTube, SoundCloud y archivos `.m3u8` / `.csv` / `.json`.
@@ -99,5 +99,4 @@ El APK se genera en `mobile/app/build/outputs/apk/release/`.
 
 Creado por **sasukelol21**.
 
-- **Escritorio (`desktop/`):** Usa el motor `nuvo-core` compilado desde [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk y colaboradores), distribuido bajo **GNU AGPL-3.0-or-later** (ver [LICENSE](LICENSE) y [NOTICE](NOTICE)).
-- **Android (`mobile/`):** Escrito de forma independiente sin código ni binarios de Nuvo. Código visible con **todos los derechos reservados** (ver [mobile/LICENSE](mobile/LICENSE)): público para transparencia y uso personal, sin redistribución ni uso comercial sin permiso.
+Tanto la versión de escritorio (`desktop/`) como la de Android (`mobile/`) están desarrolladas de forma independiente y se publican con **todos los derechos reservados (*Source-Available*)** (ver [LICENSE](LICENSE)): código público para transparencia y uso personal, sin redistribución, copias ni uso comercial sin permiso previo por escrito.

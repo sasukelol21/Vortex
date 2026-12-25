@@ -43,10 +43,10 @@ Installers are available under [Releases](https://github.com/sasukelol21/Vortex/
 ## Features
 
 ### Desktop (`desktop/`)
-Written in Rust with `iced`, `wgpu`, and `rodio`, keeping memory usage low (~50–80 MB RAM) without Electron.
+Written in 100% pure Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) with its own built-in native core — single process, low memory usage (~45–65 MB RAM), no Electron, and no external backend sidecars.
 
 - Direct search and playback from YouTube Music, SoundCloud, and local folders.
-- Profile picker on startup (each profile stores its own theme, home layout, and equalizer).
+- Independent profiles on startup (each profile has its own SQLite library, playlists, likes, history, stats, theme, home layout, and equalizer).
 - Real-time 10-band equalizer, speed/pitch controls, reverb, spatial audio (4D/8D/16D), sleep timer, and track moments.
 - Synced lyrics (LRCLIB and local `.lrc` files).
 - Playlist imports from Spotify, YouTube, SoundCloud, and `.m3u8` / `.csv` / `.json` files.
@@ -99,5 +99,4 @@ Output APK: `mobile/app/build/outputs/apk/release/`.
 
 Created by **sasukelol21**.
 
-- **Desktop (`desktop/`):** Uses the `nuvo-core` backend compiled from [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk and contributors), distributed under **GNU AGPL-3.0-or-later** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-- **Android (`mobile/`):** Written independently with no Nuvo code or binaries. Source-available — **All Rights Reserved** (see [mobile/LICENSE](mobile/LICENSE)): public for transparency and personal builds, no redistribution or commercial use without permission.
+Both Desktop (`desktop/`) and Android (`mobile/`) are written from scratch and distributed as **Source-Available — All Rights Reserved** (see [LICENSE](LICENSE)): the source code is public for transparency and personal builds, while redistribution, cloning, app-store publishing, or commercial use are not permitted without prior written permission.

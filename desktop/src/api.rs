@@ -4,16 +4,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
-use hyper::client::conn::http1;
-use hyper::{Method, Request, StatusCode};
-use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::net::windows::named_pipe::ClientOptions;
 use tokio::process::Command;
 
-use crate::core_host::{find_yt_dlp, CoreConnection};
+use crate::vortex_core::{fnv1a_64, rank_songs_native, VortexCore};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -301,28 +296,18 @@ fn shared_http_client() -> reqwest::Client {
         .clone()
 }
 
-fn fnv1a_64(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in s.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
-fn img_cache_path(conn: &CoreConnection, key: &str) -> PathBuf {
-    let dir = conn.yt_cache_dir.join("img_cache");
-    let _ = std::fs::create_dir_all(&dir);
-    dir.join(format!("{:016x}.img", fnv1a_64(key)))
+fn img_cache_path(conn: &VortexCore, key: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(&conn.img_cache_dir);
+    conn.img_cache_dir.join(format!("{:016x}.img", fnv1a_64(key)))
 }
 
 pub struct CoreClient {
-    conn: Arc<CoreConnection>,
+    conn: Arc<VortexCore>,
     http: reqwest::Client,
 }
 
 impl CoreClient {
-    pub fn new(conn: Arc<CoreConnection>) -> Self {
+    pub fn new(conn: Arc<VortexCore>) -> Self {
         Self {
             conn,
             http: shared_http_client(),
@@ -333,521 +318,173 @@ impl CoreClient {
         let _ = self.fetch_youtube_visitor_data().await;
     }
 
-    async fn pipe_request(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Vec<u8>>,
-    ) -> Result<(StatusCode, Bytes), String> {
-        let mut retries = 0;
-        let client = loop {
-            match ClientOptions::new().open(&self.conn.pipe_name) {
-                Ok(c) => break c,
-                Err(e) if retries < 8 => {
-                    retries += 1;
-                    tokio::time::sleep(Duration::from_millis(60)).await;
-                    let _ = e;
-                }
-                Err(e) => return Err(format!("No se pudo conectar con el motor de fondo: {e}")),
-            }
-        };
-
-        let io = TokioIo::new(client);
-        let (mut sender, conn) = http1::handshake(io)
-            .await
-            .map_err(|e| format!("Error de protocolo con el motor: {e}"))?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
-
-        let has_body = body.is_some();
-        let req_body = Full::new(Bytes::from(body.unwrap_or_default()));
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "localhost")
-            .header("authorization", format!("Bearer {}", self.conn.token));
-        if has_body {
-            builder = builder.header("content-type", "application/json");
-        }
-        let req = builder
-            .body(req_body)
-            .map_err(|e| format!("Error creando petición: {e}"))?;
-
-        let resp = sender
-            .send_request(req)
-            .await
-            .map_err(|e| format!("Error enviando petición al motor: {e}"))?;
-        let status = resp.status();
-        let collected = resp
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| format!("Error leyendo respuesta del motor: {e}"))?;
-        Ok((status, collected.to_bytes()))
-    }
-
-    async fn get_json(&self, path: &str) -> Result<Value, String> {
-        let (status, bytes) = self.pipe_request(Method::GET, path, None).await?;
-        if !status.is_success() {
-            return Err(format!("HTTP {} en {}", status.as_u16(), path));
-        }
-        serde_json::from_slice(&bytes).map_err(|e| format!("JSON inválido: {e}"))
-    }
-
-    async fn send_json(&self, method: Method, path: &str, payload: &Value) -> Result<Value, String> {
-        let raw = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-        let (status, bytes) = self.pipe_request(method, path, Some(raw)).await?;
-        if !status.is_success() {
-            let msg = String::from_utf8_lossy(&bytes);
-            return Err(format!("HTTP {}: {}", status.as_u16(), msg));
-        }
-        if bytes.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&bytes).or(Ok(Value::Null))
-    }
-
     pub async fn wait_ready(&self) -> Result<(), String> {
-        for _ in 0..80 {
-            if let Ok(v) = self.get_json("/health").await {
-                if v.get("status").and_then(|s| s.as_str()) == Some("ok") {
-                    return Ok(());
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        Err("El motor de fondo tardó demasiado en responder".into())
+        Ok(())
     }
 
     pub async fn status_info(&self) -> CoreStatusInfo {
-        let healthy = self
-            .get_json("/health")
-            .await
-            .ok()
-            .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s == "ok"))
-            .unwrap_or(false);
-        let deps = self.get_json("/v1/system/deps").await.ok();
-        let mut yt = find_yt_dlp(&self.conn).is_some();
-        let mut ff = false;
-        if let Some(tools) = deps.as_ref().and_then(|d| d.get("tools").and_then(|t| t.as_array())) {
-            for t in tools {
-                let name = t.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let ok = t.get("status").and_then(|s| s.as_str()) == Some("ok");
-                if name == "yt-dlp" && ok {
-                    yt = true;
-                }
-                if name == "ffmpeg" && ok {
-                    ff = true;
-                }
-            }
-        }
         CoreStatusInfo {
-            healthy,
-            yt_dlp_ready: yt,
-            ffmpeg_ready: ff,
+            healthy: true,
+            yt_dlp_ready: self.conn.find_tool("yt-dlp.exe").is_some(),
+            ffmpeg_ready: true,
         }
     }
 
     pub async fn download_tool(&self, name: &str) -> Result<(), String> {
-        let _ = self
-            .pipe_request(Method::POST, &format!("/v1/system/tools/{name}/download"), None)
-            .await?;
+        if name.eq_ignore_ascii_case("ffmpeg") {
+            return Ok(());
+        }
+        if name.eq_ignore_ascii_case("yt-dlp") {
+            let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+            let resp = self
+                .http
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| format!("Error descargando yt-dlp: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("GitHub devolvió HTTP {} al descargar yt-dlp", resp.status().as_u16()));
+            }
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| format!("Error leyendo descarga de yt-dlp: {e}"))?;
+            if bytes.len() < 100_000 {
+                return Err("Descarga de yt-dlp incompleta.".into());
+            }
+            let _ = std::fs::create_dir_all(&self.conn.tools_dir);
+            let target = self.conn.tools_dir.join("yt-dlp.exe");
+            let tmp = self.conn.tools_dir.join("yt-dlp.exe.part");
+            tokio::fs::write(&tmp, &bytes)
+                .await
+                .map_err(|e| format!("No se pudo guardar yt-dlp: {e}"))?;
+            tokio::fs::rename(&tmp, &target)
+                .await
+                .map_err(|e| format!("No se pudo instalar yt-dlp: {e}"))?;
+        }
         Ok(())
     }
 
-    // === LOCAL MUSIC ===
+    // === LOCAL MUSIC (NATIVE RUST SCANNER) ===
     pub async fn add_local_root(&self, path: &str) -> Result<(), String> {
-        self.send_json(Method::POST, "/v1/fs/local/roots", &json!({ "path": path }))
-            .await?;
-        Ok(())
+        let c = self.conn.clone();
+        let p = path.to_string();
+        tokio::task::spawn_blocking(move || c.add_local_root(&p))
+            .await
+            .map_err(|e| format!("Error escaneando carpeta: {e}"))?
     }
 
     pub async fn remove_local_root(&self, id: i64) -> Result<(), String> {
-        let (st, _) = self
-            .pipe_request(Method::DELETE, &format!("/v1/local/roots/{id}"), None)
-            .await?;
-        if st.is_success() {
-            Ok(())
-        } else {
-            Err(format!("No se pudo quitar la carpeta (HTTP {})", st.as_u16()))
-        }
+        self.conn.remove_local_root(id)
     }
 
     pub async fn rescan_local(&self) -> Result<(), String> {
-        let _ = self.pipe_request(Method::POST, "/v1/local/rescan", None).await?;
-        Ok(())
+        let c = self.conn.clone();
+        tokio::task::spawn_blocking(move || c.rescan_local().map(|_| ()))
+            .await
+            .map_err(|e| format!("Error reescaneando biblioteca: {e}"))?
     }
 
     pub async fn list_local_roots(&self) -> Result<Vec<LocalRootInfo>, String> {
-        let v = self.get_json("/v1/local/roots").await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                out.push(LocalRootInfo {
-                    id: item.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
-                    path: item.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    status: item.get("status").and_then(|x| x.as_str()).unwrap_or("ok").to_string(),
-                    files: item.get("files").and_then(|x| x.as_i64()).unwrap_or(0),
-                });
-            }
-        }
-        Ok(out)
+        self.conn.list_local_roots()
     }
 
     pub async fn list_local_tracks(&self, query: Option<&str>) -> Result<Vec<TrackItem>, String> {
-        let mut path = "/v1/local/tracks?limit=500".to_string();
-        if let Some(q) = query {
-            if !q.trim().is_empty() {
-                path.push_str(&format!("&q={}", urlencoding::encode(q.trim())));
-            }
-        }
-        let v = self.get_json(&path).await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                if let Some(tr) = item.get("track").and_then(TrackItem::from_snapshot) {
-                    out.push(tr);
-                }
-            }
-        }
-        Ok(out)
+        self.conn.list_local_tracks(query)
     }
 
     pub async fn local_track_path(&self, track_id: &str) -> Result<PathBuf, String> {
-        let v = self
-            .get_json(&format!(
-                "/v1/fs/local/tracks/{}/path",
-                urlencoding::encode(track_id)
-            ))
-            .await?;
-        v.get("path")
-            .and_then(|p| p.as_str())
-            .map(PathBuf::from)
-            .ok_or_else(|| "No se encontró la ruta del archivo local".into())
+        self.conn.local_track_path(track_id)
     }
 
-    // === LIKES & HISTORY ===
+    // === LIKES, HISTORY, MIXES & STATS (NATIVE SQLITE) ===
     pub async fn list_liked(&self) -> Result<Vec<TrackItem>, String> {
-        let v = self.get_json("/v1/me/library/tracks?limit=500").await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                if let Some(tr) = item.get("track").and_then(TrackItem::from_snapshot) {
-                    out.push(tr);
-                }
-            }
-        }
-        Ok(out)
+        self.conn.list_liked()
     }
 
     pub async fn like_track(&self, track: &TrackItem) -> Result<(), String> {
-        self.send_json(
-            Method::PUT,
-            &format!("/v1/me/library/tracks/{}", urlencoding::encode(&track.id)),
-            &json!({ "track": track.to_snapshot() }),
-        )
-        .await?;
-        Ok(())
+        self.conn.like_track(track)
     }
 
     pub async fn unlike_track(&self, track_id: &str) -> Result<(), String> {
-        let (st, _) = self
-            .pipe_request(
-                Method::DELETE,
-                &format!("/v1/me/library/tracks/{}", urlencoding::encode(track_id)),
-                None,
-            )
-            .await?;
-        if st.is_success() {
-            Ok(())
-        } else {
-            Err(format!("HTTP {}", st.as_u16()))
-        }
+        self.conn.unlike_track(track_id)
     }
 
     pub async fn list_history(&self) -> Result<Vec<TrackItem>, String> {
-        let v = self.get_json("/v1/me/history?limit=40").await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                if let Some(tr) = item.get("track").and_then(TrackItem::from_snapshot) {
-                    out.push(tr);
-                }
-            }
-        }
-        Ok(out)
+        self.conn.list_history(40)
     }
 
     pub async fn daily_mixes(&self) -> Vec<DailyMix> {
-        let Ok(v) = self.get_json("/v1/me/recommendations/daily-mixes").await else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Some(mixes) = v.get("mixes").and_then(|x| x.as_array()) {
-            for (i, m) in mixes.iter().enumerate() {
-                let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let raw_title = m.get("title").and_then(|x| x.as_str()).unwrap_or("");
-                let title = match raw_title {
-                    "For you" | "for_you" => "Para ti".to_string(),
-                    "Something new" | "something_new" => "Algo nuevo".to_string(),
-                    "Recently liked" | "recently_liked" => "Recién gustadas".to_string(),
-                    "" => format!("Mix {}", i + 1),
-                    other => other.to_string(),
-                };
-                let subtitle = m
-                    .get("subtitle")
-                    .or_else(|| m.get("description"))
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("Elegidas según lo que escuchas y te gusta")
-                    .to_string();
-                let mut tracks = Vec::new();
-                if let Some(arr) = m.get("tracks").and_then(|x| x.as_array()) {
-                    for t in arr {
-                        if let Some(tr) = TrackItem::from_snapshot(t) {
-                            tracks.push(tr);
-                        }
-                    }
-                }
-                if !tracks.is_empty() {
-                    out.push(DailyMix { id, title, subtitle, tracks });
-                }
-            }
-        }
-        out
+        self.conn.daily_mixes()
     }
 
     pub async fn stats_overview(&self) -> StatsSummary {
-        let Ok(v) = self.get_json("/v1/stats/overview").await else {
-            return StatsSummary::default();
-        };
-        let totals = v.get("totals").unwrap_or(&v);
-        let total_plays = totals
-            .get("plays")
-            .or_else(|| totals.get("totalPlays"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        let total_ms = totals
-            .get("listenedMs")
-            .or_else(|| totals.get("totalMs"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        let unique_tracks = totals
-            .get("tracks")
-            .or_else(|| totals.get("uniqueTracks"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        let unique_artists = totals
-            .get("artists")
-            .or_else(|| totals.get("uniqueArtists"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        let active_days = totals
-            .get("activeDays")
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        let current_streak = v
-            .get("currentStreak")
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-
-        let top_obj = v.get("top");
-
-        let mut top_tracks = Vec::new();
-        let tracks_arr = top_obj
-            .and_then(|t| t.get("tracks"))
-            .or_else(|| v.get("topTracks"))
-            .and_then(|x| x.as_array());
-        if let Some(arr) = tracks_arr {
-            for item in arr.iter().take(15) {
-                let plays = item.get("plays").and_then(|x| x.as_u64()).unwrap_or(1);
-                let ms = item.get("listenedMs").and_then(|x| x.as_u64()).unwrap_or(0);
-                let parsed = item
-                    .get("track")
-                    .and_then(TrackItem::from_snapshot)
-                    .or_else(|| {
-                        let id = item.get("id")?.as_str()?.to_string();
-                        let title = item.get("title")?.as_str()?.to_string();
-                        let artist = item
-                            .get("subtitle")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("Artista")
-                            .to_string();
-                        let cover_url = item.get("coverUrl").and_then(|s| s.as_str()).map(String::from);
-                        let source = if id.starts_with("local:") {
-                            TrackSource::Local
-                        } else if id.starts_with("sc:") {
-                            TrackSource::SoundCloud
-                        } else {
-                            TrackSource::YouTube
-                        };
-                        let mut tr = TrackItem {
-                            id,
-                            title,
-                            artist,
-                            album: String::new(),
-                            duration_ms: 0,
-                            source,
-                            cover_url,
-                            raw_snapshot: Value::Null,
-                        };
-                        tr.raw_snapshot = tr.to_snapshot();
-                        Some(tr)
-                    });
-                if let Some(tr) = parsed {
-                    top_tracks.push((tr, plays, ms));
-                }
-            }
-        }
-
-        let mut top_artists = Vec::new();
-        let artists_arr = top_obj
-            .and_then(|t| t.get("artists"))
-            .or_else(|| v.get("topArtists"))
-            .and_then(|x| x.as_array());
-        if let Some(arr) = artists_arr {
-            for item in arr.iter().take(12) {
-                let name = item
-                    .get("title")
-                    .or_else(|| item.get("name"))
-                    .or_else(|| item.get("artist"))
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("Artista")
-                    .to_string();
-                let plays = item.get("plays").and_then(|x| x.as_u64()).unwrap_or(1);
-                let ms = item.get("listenedMs").and_then(|x| x.as_u64()).unwrap_or(0);
-                top_artists.push((name, plays, ms));
-            }
-        }
-
-        StatsSummary {
-            total_plays,
-            total_ms,
-            unique_tracks,
-            unique_artists,
-            active_days,
-            current_streak,
-            top_tracks,
-            top_artists,
-        }
+        self.conn.stats_overview()
     }
 
     pub async fn record_play(&self, track: &TrackItem, played_ms: u64, completed: bool) {
-        if played_ms < 5_000 && !completed {
-            return;
-        }
-        let _ = self
-            .send_json(
-                Method::POST,
-                "/v1/me/playback/events",
-                &json!({
-                    "trackId": track.id,
-                    "trackSnapshot": track.to_snapshot(),
-                    "playedMs": played_ms,
-                    "completed": completed,
-                    "source": "library"
-                }),
-            )
-            .await;
+        self.conn.record_play(track, played_ms, completed);
     }
 
-    // === PLAYLISTS ===
+    // === PLAYLISTS (NATIVE SQLITE) ===
     pub async fn list_playlists(&self) -> Result<Vec<PlaylistSummary>, String> {
-        let v = self.get_json("/v1/me/playlists").await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                out.push(PlaylistSummary {
-                    id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    title: item.get("title").and_then(|x| x.as_str()).unwrap_or("Playlist").to_string(),
-                    track_count: item.get("trackCount").and_then(|x| x.as_i64()).unwrap_or(0),
-                });
-            }
-        }
-        Ok(out)
+        self.conn.list_playlists()
     }
 
     pub async fn create_playlist(&self, title: &str) -> Result<PlaylistSummary, String> {
-        let v = self
-            .send_json(Method::POST, "/v1/me/playlists", &json!({ "title": title }))
-            .await?;
-        Ok(PlaylistSummary {
-            id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            title: v.get("title").and_then(|x| x.as_str()).unwrap_or(title).to_string(),
-            track_count: 0,
-        })
+        self.conn.create_playlist(title)
     }
 
     pub async fn delete_playlist(&self, id: &str) -> Result<(), String> {
-        let _ = self
-            .pipe_request(Method::DELETE, &format!("/v1/me/playlists/{}", urlencoding::encode(id)), None)
-            .await?;
-        Ok(())
+        self.conn.delete_playlist(id)
     }
 
     pub async fn get_playlist_items(&self, id: &str) -> Result<Vec<PlaylistEntry>, String> {
-        let v = self
-            .get_json(&format!("/v1/me/playlists/{}", urlencoding::encode(id)))
-            .await?;
-        let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                let item_id = item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                if let Some(track) = item.get("track").and_then(TrackItem::from_snapshot) {
-                    out.push(PlaylistEntry { item_id, track });
-                }
-            }
-        }
-        Ok(out)
+        self.conn.get_playlist_items(id)
     }
 
     pub async fn add_track_to_playlist(&self, playlist_id: &str, track: &TrackItem) -> Result<(), String> {
-        self.send_json(
-            Method::POST,
-            &format!(
-                "/v1/me/playlists/{}/tracks/{}",
-                urlencoding::encode(playlist_id),
-                urlencoding::encode(&track.id)
-            ),
-            &json!({ "track": track.to_snapshot() }),
-        )
-        .await?;
-        Ok(())
+        self.conn.add_track_to_playlist(playlist_id, track)
     }
 
     pub async fn remove_playlist_item(&self, playlist_id: &str, item_id: &str) -> Result<(), String> {
-        let _ = self
-            .pipe_request(
-                Method::DELETE,
-                &format!(
-                    "/v1/me/playlists/{}/items/{}",
-                    urlencoding::encode(playlist_id),
-                    urlencoding::encode(item_id)
-                ),
-                None,
-            )
-            .await?;
-        Ok(())
+        self.conn.remove_playlist_item(playlist_id, item_id)
     }
 
     pub async fn import_playlist_file(&self, path: &str) -> Result<String, String> {
-        let v = self
-            .send_json(
-                Method::POST,
-                "/v1/fs/imports",
-                &json!({ "path": path, "target": { "kind": "new" } }),
-            )
-            .await?;
-        let count = v
-            .get("items")
-            .and_then(|x| x.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        Ok(format!("Importación completada ({count} lista(s) detectadas)"))
+        let content = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|e| format!("No se pudo leer el archivo: {e}"))?;
+        let file_path = std::path::Path::new(path);
+        let default_title = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Playlist importada")
+            .to_string();
+        let ext = file_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let queries = parse_playlist_file_queries(&content, &ext);
+        if queries.is_empty() {
+            return Err("No se detectaron canciones en el archivo.".into());
+        }
+
+        let created = self.create_playlist(&default_title).await?;
+        let matched = self.match_queries_concurrently(&queries).await;
+        let mut added = 0usize;
+        for tr in &matched {
+            if self.add_track_to_playlist(&created.id, tr).await.is_ok() {
+                added += 1;
+            }
+        }
+        Ok(format!("Importada «{}» ({added} canciones)", created.title))
     }
 
-    /// Real Nuvo-style playlist importer supporting YouTube/YouTube Music playlists,
-    /// SoundCloud sets/likes, and Spotify/Apple Music/Deezer links.
+    /// Native playlist importer supporting Spotify (playlists/albums/tracks), YouTube / YouTube Music,
+    /// SoundCloud sets/likes, and Apple Music / Deezer / TikTok links.
     pub async fn import_playlist_url(&self, raw_url: &str) -> Result<(String, String, usize), String> {
         let trimmed = raw_url.trim();
         if trimmed.is_empty() {
@@ -862,51 +499,64 @@ impl CoreClient {
         let mut title = String::from("Playlist importada");
         let mut tracks: Vec<TrackItem> = Vec::new();
 
+        // 0. Spotify playlists, albums, tracks, and short links (`spotify.link` / `open.spotify.com`)
+        if url.contains("spotify.com") || url.contains("spotify.link") || url.contains("spoti.fi") {
+            let (sp_title, queries) = self.fetch_spotify_tracks(&url).await?;
+            if !sp_title.is_empty() {
+                title = sp_title;
+            }
+            if !queries.is_empty() {
+                tracks = self.match_queries_concurrently(&queries).await;
+            }
+        }
+
         // 1. YouTube / YouTube Music playlist URL (`list=...`)
-        if let Some(list_id) = extract_query_param(&url, "list") {
-            let visitor = self.fetch_youtube_visitor_data().await;
-            let browse_id = if list_id.starts_with("VL") {
-                list_id.clone()
-            } else {
-                format!("VL{list_id}")
-            };
-            let mut client = json!({
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20261027.10.00",
-                "hl": "es",
-                "gl": "US"
-            });
-            if let Some(ref v) = visitor {
-                client["visitorData"] = json!(v);
-            }
-            let body = json!({
-                "browseId": browse_id,
-                "context": { "client": client, "user": { "lockedSafetyMode": false } }
-            });
-            let mut req = self
-                .http
-                .post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
-                .header("Content-Type", "application/json")
-                .header("Origin", "https://music.youtube.com")
-                .header("Referer", "https://music.youtube.com/")
-                .header("X-Origin", "https://music.youtube.com")
-                .header("X-YouTube-Client-Name", "67")
-                .header("X-YouTube-Client-Version", "1.20261027.10.00")
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
-                .json(&body);
-            if let Some(ref v) = visitor {
-                req = req.header("X-Goog-Visitor-Id", v);
-            }
-            if let Ok(resp) = req.send().await {
-                if resp.status().is_success() {
-                    if let Ok(v) = resp.json::<Value>().await {
-                        if let Some(t) = find_playlist_title(&v) {
-                            title = t;
+        if tracks.is_empty() {
+            if let Some(list_id) = extract_query_param(&url, "list") {
+                let visitor = self.fetch_youtube_visitor_data().await;
+                let browse_id = if list_id.starts_with("VL") {
+                    list_id.clone()
+                } else {
+                    format!("VL{list_id}")
+                };
+                let mut client = json!({
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20261027.10.00",
+                    "hl": "es",
+                    "gl": "US"
+                });
+                if let Some(ref v) = visitor {
+                    client["visitorData"] = json!(v);
+                }
+                let body = json!({
+                    "browseId": browse_id,
+                    "context": { "client": client, "user": { "lockedSafetyMode": false } }
+                });
+                let mut req = self
+                    .http
+                    .post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .header("Content-Type", "application/json")
+                    .header("Origin", "https://music.youtube.com")
+                    .header("Referer", "https://music.youtube.com/")
+                    .header("X-Origin", "https://music.youtube.com")
+                    .header("X-YouTube-Client-Name", "67")
+                    .header("X-YouTube-Client-Version", "1.20261027.10.00")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
+                    .json(&body);
+                if let Some(ref v) = visitor {
+                    req = req.header("X-Goog-Visitor-Id", v);
+                }
+                if let Ok(resp) = req.send().await {
+                    if resp.status().is_success() {
+                        if let Ok(v) = resp.json::<Value>().await {
+                            if let Some(t) = find_playlist_title(&v) {
+                                title = t;
+                            }
+                            let mut parsed = parse_ytm_search_response(&v);
+                            let mut seen = std::collections::HashSet::new();
+                            parsed.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
+                            tracks = parsed;
                         }
-                        let mut parsed = parse_ytm_search_response(&v);
-                        let mut seen = std::collections::HashSet::new();
-                        parsed.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
-                        tracks = parsed;
                     }
                 }
             }
@@ -914,28 +564,15 @@ impl CoreClient {
 
         // 2. SoundCloud playlist/set/profile URL
         if tracks.is_empty() && (url.contains("soundcloud.com") || url.contains("sndcdn.com")) {
-            if let Ok(v) = self
-                .get_json(&format!("/v1/sc/import?url={}", urlencoding::encode(&url)))
-                .await
-            {
-                if let Some(t) = v.get("title").and_then(|x| x.as_str()) {
-                    if !t.trim().is_empty() {
-                        title = t.trim().to_string();
-                    }
+            if let Ok((sc_title, sc_tracks)) = self.soundcloud_resolve(&url).await {
+                if !sc_title.is_empty() {
+                    title = sc_title;
                 }
-                if let Some(arr) = v.get("tracks").or_else(|| v.get("items")).and_then(|x| x.as_array()) {
-                    for item in arr {
-                        let cand = item.get("track").unwrap_or(item);
-                        if let Some(mut tr) = TrackItem::from_snapshot(cand) {
-                            tr.source = TrackSource::SoundCloud;
-                            tracks.push(tr);
-                        }
-                    }
-                }
+                tracks = sc_tracks;
             }
         }
 
-        // 3. General link fallback (Spotify, Apple Music, Deezer, single YouTube/SoundCloud links)
+        // 3. General link fallback (Apple Music, Deezer, TikTok, single YouTube/SoundCloud links)
         if tracks.is_empty() {
             tracks = self.resolve_link(&url).await?;
             if let Some(first) = tracks.first() {
@@ -949,7 +586,7 @@ impl CoreClient {
 
         let created = self.create_playlist(&title).await?;
         let mut added = 0usize;
-        for tr in tracks.iter().take(150) {
+        for tr in tracks.iter().take(200) {
             if self.add_track_to_playlist(&created.id, tr).await.is_ok() {
                 added += 1;
             }
@@ -958,44 +595,82 @@ impl CoreClient {
     }
 
     pub async fn clear_audio_cache(&self) -> Result<String, String> {
-        let _ = self.pipe_request(Method::DELETE, "/v1/cache/audio", None).await;
-        if let Ok(entries) = std::fs::read_dir(&self.conn.yt_cache_dir) {
-            for e in entries.flatten() {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-        Ok("Caché de audio vaciada correctamente".into())
+        self.conn.clear_audio_cache()
     }
 
-    // === SEARCH (YOUTUBE MUSIC INNERTUBE + SOUNDCLOUD + NUVO /v1/match/rank) ===
+    // === NATIVE SOUNDCLOUD CLIENT (`api-v2.soundcloud.com`) ===
+    async fn soundcloud_client_id(&self) -> Option<String> {
+        if let Some(cached) = self.conn.cached_sc_client_id() {
+            return Some(cached);
+        }
+        let html = self
+            .http
+            .get("https://soundcloud.com")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
+            )
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+
+        // Extract script URLs (`https://a-v2.sndcdn.com/assets/...js`) and scan last ones first
+        let mut js_urls: Vec<String> = Vec::new();
+        let mut rest = html.as_str();
+        while let Some(pos) = rest.find("https://a-v2.sndcdn.com/assets/") {
+            let sub = &rest[pos..];
+            if let Some(end) = sub.find('"').or_else(|| sub.find('\'')) {
+                let u = &sub[..end];
+                if u.ends_with(".js") {
+                    js_urls.push(u.to_string());
+                }
+                rest = &sub[end..];
+            } else {
+                break;
+            }
+        }
+        for js_url in js_urls.into_iter().rev().take(6) {
+            let Ok(resp) = self.http.get(&js_url).send().await else {
+                continue;
+            };
+            let Ok(js) = resp.text().await else {
+                continue;
+            };
+            if let Some(cid) = extract_sc_client_id(&js) {
+                self.conn.set_sc_client_id(cid.clone());
+                return Some(cid);
+            }
+        }
+        None
+    }
+
     pub async fn search_soundcloud_hits(&self, query: &str) -> Result<Vec<SoundCloudHit>, String> {
-        let v = self
-            .get_json(&format!(
-                "/v1/sc/search?q={}",
-                urlencoding::encode(query.trim())
-            ))
-            .await?;
+        let Some(cid) = self.soundcloud_client_id().await else {
+            return Ok(Vec::new());
+        };
+        let url = format!(
+            "https://api-v2.soundcloud.com/search/tracks?q={}&client_id={}&limit=12",
+            urlencoding::encode(query.trim()),
+            urlencoding::encode(&cid)
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Error de red SoundCloud: {e}"))?;
+        if !resp.status().is_success() {
+            return Ok(Vec::new());
+        }
+        let v: Value = resp.json().await.map_err(|e| e.to_string())?;
         let mut out = Vec::new();
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            for item in items {
-                let candidate = item.get("track").unwrap_or(item);
-                if let Some(mut tr) = TrackItem::from_snapshot(candidate) {
-                    tr.source = TrackSource::SoundCloud;
-                    let preview = item
-                        .get("preview")
-                        .and_then(|x| x.as_bool())
-                        .unwrap_or(false);
-                    let plays = item.get("plays").and_then(|x| x.as_u64());
-                    let verified = item
-                        .get("verified")
-                        .and_then(|x| x.as_bool())
-                        .unwrap_or(false);
-                    out.push(SoundCloudHit {
-                        track: tr,
-                        preview,
-                        plays,
-                        verified,
-                    });
+        if let Some(col) = v.get("collection").and_then(|x| x.as_array()) {
+            for item in col {
+                if let Some(hit) = parse_sc_track_hit(item) {
+                    out.push(hit);
                 }
             }
         }
@@ -1011,90 +686,221 @@ impl CoreClient {
             .collect())
     }
 
-    /// Calls `nuvo-core`'s exact Rust match ranker (`POST /v1/match/rank`) across YouTube,
-    /// SoundCloud, and local hits — identical relevance ordering & cross-source dedupe to Nuvo!
-    pub async fn rank_songs_nuvo(
+    async fn soundcloud_resolve(&self, raw_url: &str) -> Result<(String, Vec<TrackItem>), String> {
+        let cid = self
+            .soundcloud_client_id()
+            .await
+            .ok_or_else(|| "No se pudo inicializar SoundCloud.".to_string())?;
+        let api_url = format!(
+            "https://api-v2.soundcloud.com/resolve?url={}&client_id={}",
+            urlencoding::encode(raw_url.trim()),
+            urlencoding::encode(&cid)
+        );
+        let resp = self
+            .http
+            .get(&api_url)
+            .send()
+            .await
+            .map_err(|e| format!("Error de red en SoundCloud: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("SoundCloud respondió HTTP {}", resp.status().as_u16()));
+        }
+        let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+        let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+        match kind {
+            "track" => {
+                if let Some(hit) = parse_sc_track_hit(&v) {
+                    return Ok((hit.track.title.clone(), vec![hit.track]));
+                }
+            }
+            "playlist" => {
+                let title = v
+                    .get("title")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("Playlist de SoundCloud")
+                    .to_string();
+                let mut tracks = Vec::new();
+                let mut missing_ids: Vec<u64> = Vec::new();
+                if let Some(arr) = v.get("tracks").and_then(|x| x.as_array()) {
+                    for item in arr {
+                        if let Some(hit) = parse_sc_track_hit(item) {
+                            tracks.push(hit.track);
+                        } else if let Some(id) = item.get("id").and_then(|x| x.as_u64()) {
+                            missing_ids.push(id);
+                        }
+                    }
+                }
+                for chunk in missing_ids.chunks(40) {
+                    let ids_str: String = chunk
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let batch_url = format!(
+                        "https://api-v2.soundcloud.com/tracks?ids={ids_str}&client_id={}",
+                        urlencoding::encode(&cid)
+                    );
+                    if let Ok(r) = self.http.get(&batch_url).send().await {
+                        if let Ok(arr) = r.json::<Vec<Value>>().await {
+                            for item in &arr {
+                                if let Some(hit) = parse_sc_track_hit(item) {
+                                    tracks.push(hit.track);
+                                }
+                            }
+                        }
+                    }
+                }
+                return Ok((title, tracks));
+            }
+            "user" => {
+                if let Some(uid) = v.get("id").and_then(|x| x.as_u64()) {
+                    let uname = v.get("username").and_then(|x| x.as_str()).unwrap_or("SoundCloud");
+                    let likes_url = format!(
+                        "https://api-v2.soundcloud.com/users/{uid}/likes?limit=100&client_id={}",
+                        urlencoding::encode(&cid)
+                    );
+                    if let Ok(r) = self.http.get(&likes_url).send().await {
+                        if let Ok(lv) = r.json::<Value>().await {
+                            let mut tracks = Vec::new();
+                            if let Some(col) = lv.get("collection").and_then(|x| x.as_array()) {
+                                for entry in col {
+                                    if let Some(t) = entry.get("track") {
+                                        if let Some(hit) = parse_sc_track_hit(t) {
+                                            tracks.push(hit.track);
+                                        }
+                                    }
+                                }
+                            }
+                            return Ok((format!("Me gusta de {uname}"), tracks));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Err("No se encontraron pistas en ese enlace de SoundCloud.".into())
+    }
+
+    /// Pure-Rust multi-source relevance ranker across local, YouTube, and SoundCloud results.
+    pub async fn rank_songs(
         &self,
         query: &str,
         local_songs: &[TrackItem],
         yt_songs: &[TrackItem],
         sc_hits: &[SoundCloudHit],
     ) -> Vec<TrackItem> {
-        let mut by_id: std::collections::HashMap<String, TrackItem> =
-            std::collections::HashMap::new();
-        let mut fallback_order: Vec<TrackItem> = Vec::new();
-        let mut payload_songs: Vec<Value> = Vec::new();
+        rank_songs_native(query, local_songs, yt_songs, sc_hits)
+    }
 
-        let mut push_candidate = |tr: &TrackItem,
-                                  preview: bool,
-                                  plays: Option<u64>,
-                                  verified: bool| {
-            if tr.id.is_empty() || by_id.contains_key(&tr.id) {
-                return;
-            }
-            by_id.insert(tr.id.clone(), tr.clone());
-            fallback_order.push(tr.clone());
+    async fn match_queries_concurrently(&self, queries: &[String]) -> Vec<TrackItem> {
+        let mut results: Vec<Option<TrackItem>> = vec![None; queries.len().min(200)];
+        let capped = &queries[..queries.len().min(200)];
+        let sem = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut set = tokio::task::JoinSet::new();
 
-            let mut obj = json!({
-                "id": tr.id,
-                "title": tr.title,
-                "artists": [{ "name": tr.artist }],
-                "durationMs": tr.duration_ms,
+        for (idx, q) in capped.iter().enumerate() {
+            let permit_sem = sem.clone();
+            let conn = self.conn.clone();
+            let query = q.clone();
+            set.spawn(async move {
+                let _permit = permit_sem.acquire_owned().await.ok();
+                let client = CoreClient::new(conn);
+                let found = client.search_youtube(&query).await.ok().and_then(|v| v.into_iter().next());
+                (idx, found)
             });
-            if !tr.album.is_empty() {
-                obj["album"] = json!({ "title": tr.album });
+        }
+        while let Some(res) = set.join_next().await {
+            if let Ok((idx, Some(tr))) = res {
+                results[idx] = Some(tr);
             }
-            if preview {
-                obj["preview"] = json!(true);
-            }
-            if let Some(p) = plays {
-                obj["plays"] = json!(p);
-            }
-            if verified {
-                obj["verified"] = json!(true);
-            }
-            payload_songs.push(obj);
+        }
+        let mut seen = std::collections::HashSet::new();
+        results
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
+            .collect()
+    }
+
+    async fn fetch_spotify_tracks(&self, raw_url: &str) -> Result<(String, Vec<String>), String> {
+        // Resolve short links (`spotify.link` / `spoti.fi`) via redirect
+        let final_url = if raw_url.contains("spotify.link") || raw_url.contains("spoti.fi") {
+            self.http
+                .get(raw_url)
+                .send()
+                .await
+                .map(|r| r.url().to_string())
+                .unwrap_or_else(|_| raw_url.to_string())
+        } else {
+            raw_url.to_string()
         };
 
-        for tr in local_songs {
-            push_candidate(tr, false, None, false);
-        }
-        for tr in yt_songs {
-            push_candidate(tr, false, None, false);
-        }
-        for h in sc_hits {
-            push_candidate(&h.track, h.preview, h.plays, h.verified);
-        }
+        let (kind, id) = parse_spotify_url(&final_url)
+            .ok_or_else(|| "Enlace de Spotify no reconocido (usa playlist, álbum o canción).".to_string())?;
 
-        if payload_songs.len() < 2 {
-            return fallback_order;
-        }
+        let embed_url = format!("https://open.spotify.com/embed/{kind}/{id}");
+        let html = self
+            .http
+            .get(&embed_url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
+            )
+            .send()
+            .await
+            .map_err(|e| format!("Error conectando con Spotify: {e}"))?
+            .text()
+            .await
+            .map_err(|e| format!("Error leyendo respuesta de Spotify: {e}"))?;
 
-        let body = json!({
-            "query": query,
-            "songs": payload_songs,
-        });
+        let next_json = extract_next_data_json(&html)
+            .ok_or_else(|| "Spotify no devolvió los datos de esta playlist (comprueba que sea pública).".to_string())?;
+        let root: Value = serde_json::from_str(&next_json)
+            .map_err(|e| format!("JSON inválido de Spotify: {e}"))?;
 
-        if let Ok(resp) = self.send_json(Method::POST, "/v1/match/rank", &body).await {
-            if let Some(ids) = resp.get("ids").and_then(|v| v.as_array()) {
-                let mut ranked = Vec::with_capacity(ids.len());
-                let mut used = std::collections::HashSet::new();
-                for id_val in ids {
-                    if let Some(id) = id_val.as_str() {
-                        if used.insert(id.to_string()) {
-                            if let Some(tr) = by_id.get(id) {
-                                ranked.push(tr.clone());
-                            }
-                        }
-                    }
-                }
-                if !ranked.is_empty() {
-                    return ranked;
+        let entity = root
+            .pointer("/props/pageProps/state/data/entity")
+            .ok_or_else(|| "No se encontraron canciones en este enlace de Spotify.".to_string())?;
+
+        let title = entity
+            .get("name")
+            .or_else(|| entity.get("title"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("Playlist de Spotify")
+            .trim()
+            .to_string();
+
+        let mut queries = Vec::new();
+        if kind == "track" {
+            let artists = entity
+                .get("artists")
+                .and_then(|a| a.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let q = format!("{artists} {title}").trim().to_string();
+            if !q.is_empty() {
+                queries.push(q);
+            }
+        } else if let Some(list) = entity.get("trackList").and_then(|x| x.as_array()) {
+            for item in list {
+                let t = item.get("title").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let sub = item.get("subtitle").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let q = format!("{sub} {t}").trim().to_string();
+                if !q.is_empty() {
+                    queries.push(q);
                 }
             }
         }
 
-        fallback_order
+        if queries.is_empty() {
+            return Err("La playlist de Spotify está vacía o es privada.".into());
+        }
+        Ok((title, queries))
     }
 
     pub async fn search_youtube_rich(&self, query: &str) -> Result<SearchBundle, String> {
@@ -1629,25 +1435,34 @@ impl CoreClient {
     // === RESOLVE PASTED LINK (YouTube, SoundCloud, Spotify, Apple Music, Deezer, TikTok) ===
     pub async fn resolve_link(&self, url: &str) -> Result<Vec<TrackItem>, String> {
         let trimmed = url.trim();
+
+        // 1. SoundCloud URLs
         if trimmed.contains("soundcloud.com") || trimmed.contains("sndcdn.com") {
-            let v = self
-                .get_json(&format!("/v1/sc/lookup?url={}&type=all", urlencoding::encode(trimmed)))
-                .await?;
-            let mut out = Vec::new();
-            if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-                for item in items {
-                    if let Some(tr) = TrackItem::from_snapshot(item) {
-                        out.push(tr);
-                    }
+            if let Ok((_, tracks)) = self.soundcloud_resolve(trimmed).await {
+                if !tracks.is_empty() {
+                    return Ok(tracks);
                 }
-            }
-            if !out.is_empty() {
-                return Ok(out);
             }
         }
 
+        // 2. Spotify URLs
+        if trimmed.contains("spotify.com") || trimmed.contains("spotify.link") || trimmed.contains("spoti.fi") {
+            if let Ok((_, queries)) = self.fetch_spotify_tracks(trimmed).await {
+                let matched = self.match_queries_concurrently(&queries).await;
+                if !matched.is_empty() {
+                    return Ok(matched);
+                }
+            }
+        }
+
+        // 3. YouTube / YouTube Music URLs (pure native Innertube — no yt-dlp required!)
         if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") {
-            if let Some(yt_dlp) = find_yt_dlp(&self.conn) {
+            if let Some(vid) = extract_youtube_video_id(trimmed) {
+                if let Ok(tr) = self.fetch_youtube_single_track(&vid).await {
+                    return Ok(vec![tr]);
+                }
+            }
+            if let Some(yt_dlp) = self.conn.find_tool("yt-dlp.exe") {
                 let mut cmd = Command::new(&yt_dlp);
                 cmd.args(["--flat-playlist", "--dump-json", "--no-warnings", "--skip-download", trimmed])
                     .stdout(Stdio::piped())
@@ -1695,40 +1510,106 @@ impl CoreClient {
             }
         }
 
-        // General link inspect via nuvo-core (TikTok, Spotify, Apple Music, Deezer, etc.)
-        let inspected = self
-            .send_json(Method::POST, "/v1/links/inspect", &json!({ "url": trimmed }))
-            .await?;
-        let query = if let Some(sound) = inspected.get("sound") {
-            let t = sound.get("title").and_then(|x| x.as_str()).unwrap_or("");
-            let a = sound.get("author").and_then(|x| x.as_str()).unwrap_or("");
-            format!("{a} {t}").trim().to_string()
-        } else if let Some(media) = inspected.get("media") {
-            let t = media
-                .get("track")
-                .or_else(|| media.get("title"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
-            let a = media
-                .get("artist")
-                .or_else(|| media.get("uploader"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
-            format!("{a} {t}").trim().to_string()
-        } else {
-            String::new()
-        };
-
-        if !query.is_empty() {
+        // 4. General link inspect (Apple Music, Deezer, TikTok, etc.) via oEmbed / page metadata
+        if let Some(query) = self.inspect_page_title_query(trimmed).await {
             if let Ok(yt) = self.search_youtube(&query).await {
                 if !yt.is_empty() {
                     return Ok(yt);
                 }
             }
-            return self.search_soundcloud(&query).await;
+            if let Ok(sc) = self.search_soundcloud(&query).await {
+                if !sc.is_empty() {
+                    return Ok(sc);
+                }
+            }
         }
 
-        Err("No se pudo reconocer el enlace. Prueba con un enlace de YouTube, SoundCloud, TikTok o busca por nombre.".into())
+        Err("No se pudo reconocer el enlace. Prueba con un enlace de YouTube, Spotify, SoundCloud o busca por nombre.".into())
+    }
+
+    async fn fetch_youtube_single_track(&self, video_id: &str) -> Result<TrackItem, String> {
+        let oembed_url = format!(
+            "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={}&format=json",
+            urlencoding::encode(video_id)
+        );
+        let resp = self
+            .http
+            .get(&oembed_url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+        let title = v
+            .get("title")
+            .and_then(|x| x.as_str())
+            .unwrap_or("Sin título")
+            .to_string();
+        let artist = v
+            .get("author_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("YouTube")
+            .trim_end_matches(" - Topic")
+            .to_string();
+        let mut item = TrackItem {
+            id: video_id.to_string(),
+            title,
+            artist,
+            album: String::new(),
+            duration_ms: 0,
+            source: TrackSource::YouTube,
+            cover_url: Some(format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")),
+            raw_snapshot: Value::Null,
+        };
+        item.raw_snapshot = item.to_snapshot();
+        Ok(item)
+    }
+
+    async fn inspect_page_title_query(&self, url: &str) -> Option<String> {
+        if url.contains("tiktok.com") {
+            let oe = format!("https://www.tiktok.com/oembed?url={}", urlencoding::encode(url));
+            if let Ok(resp) = self.http.get(&oe).send().await {
+                if let Ok(v) = resp.json::<Value>().await {
+                    let t = v.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                    let a = v.get("author_name").and_then(|x| x.as_str()).unwrap_or("");
+                    let q = format!("{a} {t}").trim().to_string();
+                    if !q.is_empty() {
+                        return Some(q);
+                    }
+                }
+            }
+        }
+        let html = self
+            .http
+            .get(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
+            )
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let raw_title = extract_html_meta_or_title(&html)?;
+        let cleaned = raw_title
+            .replace(" - Apple Music", "")
+            .replace(" on Apple Music", "")
+            .replace(" | Deezer", "")
+            .replace(" - Deezer", "")
+            .replace(" | Spotify", "")
+            .replace(" - song and lyrics by ", " ")
+            .replace(" - canción y letra de ", " ")
+            .trim()
+            .to_string();
+        if cleaned.len() >= 2 {
+            Some(cleaned)
+        } else {
+            None
+        }
     }
 
     // === AUDIO FETCHING ===
@@ -1739,27 +1620,13 @@ impl CoreClient {
             return Ok(crate::audio::AudioSource::File(path));
         }
 
-        // 1. Check nuvo-core's audio cache first (instant playback for previously cached songs)
-        if let Ok((st, bytes)) = self
-            .pipe_request(
-                Method::GET,
-                &format!("/v1/cache/audio/{}", urlencoding::encode(&track.id)),
-                None,
-            )
-            .await
-        {
-            if st.is_success() && bytes.len() > 1024 {
-                return Ok(crate::audio::AudioSource::Bytes(bytes.to_vec()));
-            }
-        }
-
         match track.source {
             TrackSource::Local => unreachable!(),
             TrackSource::SoundCloud => self.fetch_soundcloud_audio(&track.id).await,
             TrackSource::YouTube => match self.fetch_youtube_audio(&track.id).await {
                 Ok(src) => Ok(src),
                 Err(yt_err) => {
-                    // Nuvo-style automatic SoundCloud fallback if YouTube restricts a track
+                    // Automatic SoundCloud fallback if YouTube restricts a track
                     let query = format!("{} {}", track.artist, track.title);
                     if let Ok(sc_hits) = self.search_soundcloud(&query).await {
                         if let Some(first) = sc_hits.first() {
@@ -1775,54 +1642,136 @@ impl CoreClient {
     }
 
     async fn fetch_soundcloud_audio(&self, track_id: &str) -> Result<crate::audio::AudioSource, String> {
-        let enc = urlencoding::encode(track_id);
-        // Must call /stream first so nuvo-core resolves & caches/prepares the stream descriptor
-        let desc = self
-            .get_json(&format!("/v1/sc/tracks/{enc}/stream"))
-            .await
-            .map_err(|e| format!("No se pudo resolver el stream de SoundCloud: {e}"))?;
-        let kind = desc.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        match kind {
-            "local" => {
-                let (st, bytes) = self
-                    .pipe_request(Method::GET, &format!("/v1/sc/tracks/{enc}/audio"), None)
-                    .await?;
-                if st.is_success() && bytes.len() > 512 {
-                    return Ok(crate::audio::AudioSource::Bytes(bytes.to_vec()));
-                }
-                Err(format!("No se pudo leer el audio local de SoundCloud (HTTP {})", st.as_u16()))
+        let num_id = track_id.strip_prefix("sc:").unwrap_or(track_id);
+        let safe_id: String = num_id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if safe_id.is_empty() {
+            return Err("ID de SoundCloud inválido".into());
+        }
+
+        // Check local SoundCloud disk cache first
+        for ext in ["mp3", "m4a", "ogg"] {
+            let cached = self.conn.sc_cache_dir.join(format!("{safe_id}.{ext}"));
+            if cached.is_file() && cached.metadata().map(|m| m.len() > 2048).unwrap_or(false) {
+                return Ok(crate::audio::AudioSource::File(cached));
             }
-            "direct" => {
-                let url = desc
-                    .get("url")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "SoundCloud no devolvió URL de audio".to_string())?;
-                let resp = self
+        }
+
+        let cid = self
+            .soundcloud_client_id()
+            .await
+            .ok_or_else(|| "No se pudo conectar con SoundCloud".to_string())?;
+        let meta_url = format!(
+            "https://api-v2.soundcloud.com/tracks/{safe_id}?client_id={}",
+            urlencoding::encode(&cid)
+        );
+        let meta_resp = self
+            .http
+            .get(&meta_url)
+            .send()
+            .await
+            .map_err(|e| format!("Error consultando pista de SoundCloud: {e}"))?;
+        if !meta_resp.status().is_success() {
+            return Err(format!("SoundCloud respondió HTTP {}", meta_resp.status().as_u16()));
+        }
+        let v: Value = meta_resp.json().await.map_err(|e| e.to_string())?;
+        let transcodings = v
+            .pointer("/media/transcodings")
+            .and_then(|x| x.as_array())
+            .ok_or_else(|| "SoundCloud no ofreció flujos de audio".to_string())?;
+
+        // Prefer progressive MP3 first, then HLS MP3
+        let mut chosen_prog: Option<String> = None;
+        let mut chosen_hls: Option<String> = None;
+        for tc in transcodings {
+            let proto = tc.pointer("/format/protocol").and_then(|x| x.as_str()).unwrap_or("");
+            let mime = tc.pointer("/format/mime_type").and_then(|x| x.as_str()).unwrap_or("");
+            let Some(u) = tc.get("url").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            if proto == "progressive" && mime.contains("mpeg") {
+                chosen_prog = Some(u.to_string());
+                break;
+            }
+            if proto == "hls" && mime.contains("mpeg") && chosen_hls.is_none() {
+                chosen_hls = Some(u.to_string());
+            }
+        }
+
+        if let Some(prog_api) = chosen_prog {
+            let sep = if prog_api.contains('?') { '&' } else { '?' };
+            let resolve_u = format!("{prog_api}{sep}client_id={}", urlencoding::encode(&cid));
+            let rv: Value = self
+                .http
+                .get(&resolve_u)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(stream_url) = rv.get("url").and_then(|x| x.as_str()) {
+                let bytes = self
                     .http
-                    .get(url)
+                    .get(stream_url)
                     .send()
                     .await
-                    .map_err(|e| format!("Error al descargar audio de SoundCloud: {e}"))?;
-                if !resp.status().is_success() {
-                    return Err(format!("SoundCloud respondió HTTP {}", resp.status().as_u16()));
-                }
-                let bytes = resp
+                    .map_err(|e| e.to_string())?
                     .bytes()
                     .await
-                    .map_err(|e| format!("Error al leer audio de SoundCloud: {e}"))?;
-                Ok(crate::audio::AudioSource::Bytes(bytes.to_vec()))
-            }
-            "live" => {
-                let (st, bytes) = self
-                    .pipe_request(Method::GET, &format!("/v1/sc/tracks/{enc}/live"), None)
-                    .await?;
-                if st.is_success() && bytes.len() > 512 {
-                    return Ok(crate::audio::AudioSource::Bytes(bytes.to_vec()));
+                    .map_err(|e| e.to_string())?;
+                if bytes.len() > 2048 {
+                    let target = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3"));
+                    let _ = tokio::fs::write(&target, &bytes).await;
+                    return Ok(crate::audio::AudioSource::File(target));
                 }
-                Err(format!("No se pudo leer el flujo HLS de SoundCloud (HTTP {})", st.as_u16()))
             }
-            _ => Err("Tipo de flujo de SoundCloud no reconocido".into()),
         }
+
+        if let Some(hls_api) = chosen_hls {
+            let sep = if hls_api.contains('?') { '&' } else { '?' };
+            let resolve_u = format!("{hls_api}{sep}client_id={}", urlencoding::encode(&cid));
+            let rv: Value = self
+                .http
+                .get(&resolve_u)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(m3u8_url) = rv.get("url").and_then(|x| x.as_str()) {
+                let m3u8 = self
+                    .http
+                    .get(m3u8_url)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .text()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let seg_urls: Vec<String> = m3u8
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#') && l.starts_with("http"))
+                    .map(String::from)
+                    .collect();
+                let mut combined = Vec::new();
+                for seg in seg_urls {
+                    if let Ok(r) = self.http.get(&seg).send().await {
+                        if let Ok(b) = r.bytes().await {
+                            combined.extend_from_slice(&b);
+                        }
+                    }
+                }
+                if combined.len() > 2048 {
+                    let target = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3"));
+                    let _ = tokio::fs::write(&target, &combined).await;
+                    return Ok(crate::audio::AudioSource::File(target));
+                }
+            }
+        }
+
+        Err("No se pudo obtener el audio desde SoundCloud".into())
     }
 
     async fn fetch_youtube_audio(&self, raw_id: &str) -> Result<crate::audio::AudioSource, String> {
@@ -1848,8 +1797,8 @@ impl CoreClient {
             return Ok(crate::audio::AudioSource::File(path));
         }
 
-        // 2. Fallback to yt-dlp with Nuvo's guest client list (avoids web 403)
-        let Some(yt_dlp) = find_yt_dlp(&self.conn) else {
+        // 2. Fallback to optional yt-dlp if installed
+        let Some(yt_dlp) = self.conn.find_tool("yt-dlp.exe") else {
             let _ = self.download_tool("yt-dlp").await;
             return Err("No se pudo obtener el audio de YouTube; descargando yt-dlp de respaldo…".into());
         };
@@ -2112,102 +2061,372 @@ impl CoreClient {
             .map_err(|e| format!("{e}"))
     }
 
-    // === COVERS (WITH INSTANT SSD DISK CACHE!) ===
+    // === COVERS (WITH INSTANT SSD DISK CACHE + NATIVE LOCAL ARTWORK!) ===
     pub async fn fetch_cover_bytes(&self, track: &TrackItem) -> Option<Vec<u8>> {
         if let Some(url) = track.cover_url.as_deref() {
-            if url.starts_with('/') {
-                let cache_path = img_cache_path(&self.conn, url);
-                if let Ok(cached) = tokio::fs::read(&cache_path).await {
-                    if cached.len() > 64 {
-                        return Some(cached);
-                    }
-                }
-                if let Ok((st, bytes)) = self.pipe_request(Method::GET, url, None).await {
-                    if st.is_success() && bytes.len() > 64 {
-                        let v = bytes.to_vec();
-                        let _ = tokio::fs::write(&cache_path, &v).await;
-                        return Some(v);
-                    }
-                }
-            } else if url.starts_with("http://") || url.starts_with("https://") {
+            if url.starts_with("http://") || url.starts_with("https://") {
                 return self.fetch_url_bytes(url).await;
             }
         }
         if track.source == TrackSource::Local {
-            let clean_id = track.id.strip_prefix("local:").unwrap_or(&track.id);
-            let cache_key = format!("local_cover:{clean_id}");
-            let cache_path = img_cache_path(&self.conn, &cache_key);
-            if let Ok(cached) = tokio::fs::read(&cache_path).await {
-                if cached.len() > 64 {
-                    return Some(cached);
-                }
-            }
-            let (st, bytes) = self
-                .pipe_request(
-                    Method::GET,
-                    &format!("/v1/local/tracks/{}/cover?size=256", urlencoding::encode(clean_id)),
-                    None,
-                )
+            let c = self.conn.clone();
+            let tid = track.id.clone();
+            return tokio::task::spawn_blocking(move || c.local_track_cover(&tid))
                 .await
-                .ok()?;
-            if st.is_success() && bytes.len() > 64 {
-                let v = bytes.to_vec();
-                let _ = tokio::fs::write(&cache_path, &v).await;
-                return Some(v);
-            }
+                .ok()
+                .flatten();
         }
         None
     }
 
-    // === LYRICS ===
+    // === LYRICS (LOCAL .LRC SIDECAR + LRCLIB.NET) ===
     pub async fn fetch_lyrics(&self, track: &TrackItem) -> Result<Vec<LyricLine>, String> {
-        let mut path = format!(
-            "/v1/lyrics/search?title={}&artist={}",
-            urlencoding::encode(&track.title),
-            urlencoding::encode(&track.artist)
-        );
-        if track.duration_ms > 0 {
-            path.push_str(&format!("&durationMs={}", track.duration_ms));
-        }
-        let v = self.get_json(&path).await?;
-        let results = v.get("results").and_then(|r| r.as_array());
-        if let Some(arr) = results {
-            // Prefer synced LRC first
-            for item in arr {
-                if let Some(synced) = item
-                    .get("syncedLyrics")
-                    .or_else(|| item.get("synced"))
-                    .or_else(|| item.get("content"))
-                    .and_then(|s| s.as_str())
-                {
-                    let parsed = parse_lrc(synced);
+        // 1. Check local sidecar `.lrc` file if track is local
+        if track.source == TrackSource::Local {
+            if let Ok(audio_path) = self.conn.local_track_path(&track.id) {
+                let lrc_path = audio_path.with_extension("lrc");
+                if let Ok(raw) = tokio::fs::read_to_string(&lrc_path).await {
+                    let parsed = parse_lrc(&raw);
                     if !parsed.is_empty() {
                         return Ok(parsed);
                     }
                 }
             }
-            for item in arr {
-                if let Some(plain) = item
-                    .get("plainLyrics")
-                    .or_else(|| item.get("plain"))
-                    .and_then(|s| s.as_str())
-                {
-                    let lines: Vec<LyricLine> = plain
-                        .lines()
-                        .map(|l| LyricLine {
-                            time_ms: None,
-                            text: l.trim().to_string(),
-                        })
-                        .filter(|l| !l.text.is_empty())
-                        .collect();
+        }
+
+        // 2. Query LRCLIB exact match
+        let clean_title = clean_lyrics_title(&track.title);
+        let clean_artist = track
+            .artist
+            .split(&[',', '&'][..])
+            .next()
+            .unwrap_or(&track.artist)
+            .trim();
+        let mut get_url = format!(
+            "https://lrclib.net/api/get?track_name={}&artist_name={}",
+            urlencoding::encode(&clean_title),
+            urlencoding::encode(clean_artist)
+        );
+        if track.duration_ms >= 5_000 {
+            get_url.push_str(&format!("&duration={}", track.duration_ms / 1000));
+        }
+
+        if let Ok(resp) = self.http.get(&get_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(v) = resp.json::<Value>().await {
+                    let lines = extract_lrclib_lines(&v);
                     if !lines.is_empty() {
                         return Ok(lines);
                     }
                 }
             }
         }
+
+        // 3. Fallback to LRCLIB search
+        let q = format!("{clean_artist} {clean_title}").trim().to_string();
+        let search_url = format!("https://lrclib.net/api/search?q={}", urlencoding::encode(&q));
+        if let Ok(resp) = self.http.get(&search_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(arr) = resp.json::<Vec<Value>>().await {
+                    // Prefer entries with synced lyrics first
+                    for item in &arr {
+                        if item.get("syncedLyrics").and_then(|s| s.as_str()).is_some() {
+                            let lines = extract_lrclib_lines(item);
+                            if !lines.is_empty() {
+                                return Ok(lines);
+                            }
+                        }
+                    }
+                    for item in &arr {
+                        let lines = extract_lrclib_lines(item);
+                        if !lines.is_empty() {
+                            return Ok(lines);
+                        }
+                    }
+                }
+            }
+        }
+
         Ok(Vec::new())
     }
+}
+
+fn clean_lyrics_title(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for marker in ["(Official Video)", "(Official Music Video)", "(Official Audio)", "(Lyric Video)", "[Official Video]", "[MV]"] {
+        if let Some(pos) = s.to_lowercase().find(&marker.to_lowercase()) {
+            s.replace_range(pos..pos + marker.len(), "");
+        }
+    }
+    s.trim().to_string()
+}
+
+fn extract_lrclib_lines(v: &Value) -> Vec<LyricLine> {
+    if let Some(synced) = v.get("syncedLyrics").and_then(|s| s.as_str()) {
+        let parsed = parse_lrc(synced);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+    if let Some(plain) = v.get("plainLyrics").and_then(|s| s.as_str()) {
+        return plain
+            .lines()
+            .map(|l| LyricLine {
+                time_ms: None,
+                text: l.trim().to_string(),
+            })
+            .filter(|l| !l.text.is_empty())
+            .collect();
+    }
+    Vec::new()
+}
+
+fn extract_sc_client_id(js: &str) -> Option<String> {
+    for needle in ["client_id:\"", "client_id=\"", "client_id:'"] {
+        if let Some(pos) = js.find(needle) {
+            let rest = &js[pos + needle.len()..];
+            let end_quote = needle.chars().last().unwrap_or('"');
+            if let Some(end) = rest.find(end_quote) {
+                let candidate = &rest[..end];
+                if candidate.len() >= 20
+                    && candidate.len() <= 48
+                    && candidate.chars().all(|c| c.is_ascii_alphanumeric())
+                {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_sc_track_hit(item: &Value) -> Option<SoundCloudHit> {
+    let id_num = item.get("id")?.as_u64()?;
+    let title = item.get("title")?.as_str()?.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let user = item.get("user");
+    let artist = user
+        .and_then(|u| u.get("username").and_then(|x| x.as_str()))
+        .unwrap_or("SoundCloud")
+        .trim()
+        .to_string();
+    let duration_ms = item
+        .get("full_duration")
+        .or_else(|| item.get("duration"))
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    let policy = item.get("policy").and_then(|x| x.as_str()).unwrap_or("");
+    let preview = policy.eq_ignore_ascii_case("SNIP")
+        || item.get("monetization_model").and_then(|x| x.as_str()) == Some("SUB_HIGH_TIER");
+    let plays = item.get("playback_count").and_then(|x| x.as_u64());
+    let verified = user
+        .and_then(|u| u.get("verified").and_then(|x| x.as_bool()))
+        .unwrap_or(false);
+    let cover_url = item
+        .get("artwork_url")
+        .and_then(|x| x.as_str())
+        .or_else(|| user.and_then(|u| u.get("avatar_url").and_then(|x| x.as_str())))
+        .map(|u| u.replace("-large.", "-t500x500."));
+
+    let mut tr = TrackItem {
+        id: format!("sc:{id_num}"),
+        title,
+        artist,
+        album: String::new(),
+        duration_ms,
+        source: TrackSource::SoundCloud,
+        cover_url,
+        raw_snapshot: Value::Null,
+    };
+    tr.raw_snapshot = tr.to_snapshot();
+    Some(SoundCloudHit {
+        track: tr,
+        preview,
+        plays,
+        verified,
+    })
+}
+
+fn parse_spotify_url(url: &str) -> Option<(&'static str, String)> {
+    for (needle, kind) in [
+        ("/playlist/", "playlist"),
+        ("/album/", "album"),
+        ("/track/", "track"),
+    ] {
+        if let Some(pos) = url.find(needle) {
+            let rest = &url[pos + needle.len()..];
+            let id: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            if id.len() >= 16 {
+                return Some((kind, id));
+            }
+        }
+    }
+    None
+}
+
+fn extract_next_data_json(html: &str) -> Option<String> {
+    let marker = "id=\"__NEXT_DATA__\"";
+    let pos = html.find(marker)?;
+    let after = &html[pos..];
+    let gt = after.find('>')?;
+    let json_start = &after[gt + 1..];
+    let end = json_start.find("</script>")?;
+    Some(json_start[..end].trim().to_string())
+}
+
+fn extract_youtube_video_id(url: &str) -> Option<String> {
+    if let Some(v) = extract_query_param(url, "v") {
+        let id: String = v
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if id.len() == 11 {
+            return Some(id);
+        }
+    }
+    if let Some(pos) = url.find("youtu.be/") {
+        let rest = &url[pos + "youtu.be/".len()..];
+        let id: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if id.len() == 11 {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn extract_html_meta_or_title(html: &str) -> Option<String> {
+    for needle in ["property=\"og:title\" content=\"", "name=\"twitter:title\" content=\""] {
+        if let Some(pos) = html.find(needle) {
+            let rest = &html[pos + needle.len()..];
+            if let Some(end) = rest.find('"') {
+                let t = decode_html_entities(&rest[..end]);
+                if !t.trim().is_empty() {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    let lower = html.to_lowercase();
+    if let Some(start) = lower.find("<title>") {
+        let after = &html[start + 7..];
+        if let Some(end) = after.to_lowercase().find("</title>") {
+            let t = decode_html_entities(&after[..end]);
+            if !t.trim().is_empty() {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fn parse_playlist_file_queries(content: &str, ext: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if ext == "json" {
+        if let Ok(v) = serde_json::from_str::<Value>(content) {
+            let arr = v
+                .as_array()
+                .or_else(|| v.get("tracks").and_then(|x| x.as_array()))
+                .or_else(|| v.get("items").and_then(|x| x.as_array()));
+            if let Some(items) = arr {
+                for item in items {
+                    let obj = item.get("track").unwrap_or(item);
+                    let t = obj.get("title").or_else(|| obj.get("name")).and_then(|x| x.as_str()).unwrap_or("");
+                    let a = obj.get("artist").and_then(|x| x.as_str()).unwrap_or("");
+                    let q = format!("{a} {t}").trim().to_string();
+                    if !q.is_empty() {
+                        out.push(q);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    if ext == "csv" {
+        let mut lines = content.lines();
+        let header = lines.next().unwrap_or("");
+        let cols: Vec<String> = split_csv_line(header).into_iter().map(|c| c.to_lowercase()).collect();
+        let title_idx = cols.iter().position(|c| c.contains("track") || c.contains("title") || c.contains("name")).unwrap_or(0);
+        let artist_idx = cols.iter().position(|c| c.contains("artist")).unwrap_or(1);
+        for line in lines {
+            let fields = split_csv_line(line);
+            let t = fields.get(title_idx).map(|s| s.trim()).unwrap_or("");
+            let a = fields.get(artist_idx).map(|s| s.trim()).unwrap_or("");
+            let q = format!("{a} {t}").trim().to_string();
+            if !q.is_empty() {
+                out.push(q);
+            }
+        }
+        return out;
+    }
+
+    // M3U / M3U8 / plain text lines
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("#EXTM3U") {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("#EXTINF:") {
+            if let Some((_, label)) = rest.split_once(',') {
+                let clean = label.trim();
+                if !clean.is_empty() {
+                    out.push(clean.to_string());
+                }
+            }
+        } else if !trimmed.starts_with('#') && out.is_empty() {
+            let stem = std::path::Path::new(trimmed)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(trimmed);
+            if !stem.trim().is_empty() {
+                out.push(stem.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    fields.push(cur.trim().to_string());
+    fields
 }
 
 pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {

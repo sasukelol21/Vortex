@@ -13,7 +13,7 @@ use std::os::windows::process::CommandExt;
 
 use rodio::{Decoder, OutputStream, Sink, Source};
 
-use crate::core_host::find_ffmpeg;
+use crate::vortex_core::find_ffmpeg;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -1219,7 +1219,7 @@ impl AudioEngine {
                 }
                 return;
             };
-            let mut ffmpeg = find_ffmpeg(None);
+            let mut ffmpeg = find_ffmpeg();
             let mut sink: Option<Sink> = None;
             let mut active_child: Option<Arc<Mutex<Option<Child>>>> = None;
             let mut current_path: Option<PathBuf> = None;
@@ -1310,7 +1310,7 @@ impl AudioEngine {
                             base_offset_ms = 0;
 
                             if ffmpeg.is_none() {
-                                ffmpeg = find_ffmpeg(None);
+                                ffmpeg = find_ffmpeg();
                             }
                             let path_res: Result<PathBuf, String> = match source {
                                 AudioSource::File(p) => Ok(p),
