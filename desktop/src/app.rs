@@ -941,7 +941,9 @@ impl VortexApp {
     }
 
     fn prefetch_artist_media(&mut self, page: &ArtistPageData) -> Task<Message> {
-        let pf_tracks = self.prefetch_covers(&page.tracks);
+        let track_limit = if self.artist_show_all { 36 } else { 14 };
+        let initial_tracks: Vec<TrackItem> = page.tracks.iter().take(track_limit).cloned().collect();
+        let pf_tracks = self.prefetch_covers(&initial_tracks);
         let mut tasks = vec![pf_tracks];
         let Some(conn) = self.core_conn.clone() else {
             return Task::batch(tasks);
@@ -995,8 +997,8 @@ impl VortexApp {
             }
         }
 
-        // 3. Album & Single Release Covers (up to 24 each)
-        for rel in page.albums.iter().take(24).chain(page.singles.iter().take(24)) {
+        // 3. Album & Single Release Covers (keep GPU atlas lean: up to 8 albums + 8 singles)
+        for rel in page.albums.iter().take(8).chain(page.singles.iter().take(8)) {
             let key = format!("rel:{}", rel.id);
             if self.entity_covers.contains_key(&key) {
                 continue;
@@ -1021,8 +1023,8 @@ impl VortexApp {
             }
         }
 
-        // 4. Circular Similar Artists Avatars (up to 16)
-        for sim in page.similar.iter().take(16) {
+        // 4. Circular Similar Artists Avatars (up to 8)
+        for sim in page.similar.iter().take(8) {
             let key = format!("sim:{}", sim.id);
             if self.circle_covers.contains_key(&key) {
                 continue;
@@ -1280,7 +1282,7 @@ impl VortexApp {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        for tr in tracks.iter().take(100) {
+        for tr in tracks.iter().take(28) {
             if self.cover_cache.contains_key(&tr.id) || self.cover_requested.contains(&tr.id) {
                 continue;
             }
@@ -1543,6 +1545,10 @@ impl VortexApp {
                 self.load_all_task()
             }
             Message::Navigate(s) => {
+                if s != Screen::Artist {
+                    self.artist_backdrop = None;
+                    self.artist_backdrop_cache.clear();
+                }
                 if self.screen != s {
                     self.prev_screen = self.screen;
                     self.screen_dir = TransitionDir::Rise;
@@ -2373,6 +2379,11 @@ impl VortexApp {
             }
             Message::CircleCoverLoaded(id, cov) => {
                 if let Some(c) = cov {
+                    if self.circle_covers.len() >= 16 {
+                        if let Some(k) = self.circle_covers.keys().next().cloned() {
+                            self.circle_covers.remove(&k);
+                        }
+                    }
                     self.circle_covers.insert(id, c.handle);
                 }
                 Task::none()
@@ -2570,8 +2581,15 @@ impl VortexApp {
             }
             Message::EntityCoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.entity_covers.len() >= 96 {
-                        if let Some(k) = self.entity_covers.keys().next().cloned() {
+                    if self.entity_covers.len() >= 36 {
+                        let keep_rel = self.screen == Screen::Artist;
+                        let evict_key = self
+                            .entity_covers
+                            .keys()
+                            .find(|k| !(keep_rel && k.starts_with("rel:")))
+                            .or_else(|| self.entity_covers.keys().next())
+                            .cloned();
+                        if let Some(k) = evict_key {
                             self.entity_covers.remove(&k);
                         }
                     }
@@ -2936,7 +2954,7 @@ impl VortexApp {
             }
             Message::CoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.cover_cache.len() >= 160 {
+                    if self.cover_cache.len() >= 48 {
                         let cur_id = self.current_track().map(|t| t.id.clone());
                         if let Some(k) = self
                             .cover_cache
@@ -2959,7 +2977,7 @@ impl VortexApp {
                 Task::none()
             }
             Message::BatchCoverLoaded(id, cov) => {
-                if self.cover_cache.len() >= 160 {
+                if self.cover_cache.len() >= 48 {
                     let cur_id = self.current_track().map(|t| t.id.clone());
                     if let Some(k) = self
                         .cover_cache

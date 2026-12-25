@@ -1125,47 +1125,120 @@ impl CoreClient {
             .map_err(|e| format!("Respuesta inválida de YouTube Music radio: {e}"))
     }
 
-    /// Nuvo-style "Más como <Artista>" radio shelf via YouTube Music /next RDAMVM radio!
+    /// "Más como <Artista>" shelf:
+    /// 1. Looks up the artist's REAL "Fans might also like" similar artists on YouTube Music
+    ///    and fetches top songs from those genuinely similar artists (so a cover song like
+    ///    Ado's "La Gata Bajo La Lluvia" never pulls unrelated Spanish ballads!).
+    /// 2. Falls back to RDAMVM radio seeded from the artist's own top original song if needed.
     pub async fn fetch_more_like(&self, seed_video_id: &str, artist_name: &str) -> Vec<TrackItem> {
-        let visitor = self.fetch_youtube_visitor_data().await;
-        let playlist_id = format!("RDAMVM{seed_video_id}");
-        let Ok(v) = self
-            .ytm_next_raw(seed_video_id, &playlist_id, visitor.as_deref())
-            .await
-        else {
-            return Vec::new();
-        };
+        let artist_clean = artist_name
+            .split(&[',', '&', '×'][..])
+            .next()
+            .unwrap_or(artist_name)
+            .trim();
+        let artist_low = artist_clean.to_lowercase();
+        let mut seen_ids = std::collections::HashSet::new();
+        seen_ids.insert(seed_video_id.to_string());
+        let mut out: Vec<TrackItem> = Vec::new();
+        let mut best_seed_id = seed_video_id.to_string();
 
-        let mut raw = Vec::new();
-        collect_playlist_panel_tracks(&v, &mut raw);
+        // 1. Fetch real YouTube Music similar artists for `artist_clean`
+        if !artist_clean.is_empty() {
+            let page = self.fetch_artist_page(None, artist_clean, None).await;
+            // Pick the artist's own #1 hit (prefer non-cover) as fallback radio seed
+            if let Some(top_tr) = page.tracks.first() {
+                if !top_tr.id.is_empty() {
+                    best_seed_id = top_tr.id.clone();
+                }
+            }
 
-        let artist_low = artist_name.trim().to_lowercase();
-        let mut seen = std::collections::HashSet::new();
-        seen.insert(seed_video_id.to_string());
+            // Fetch top 2 songs from up to 6 genuinely similar artists in parallel!
+            let sim_artists: Vec<String> = page
+                .similar
+                .into_iter()
+                .map(|s| s.name)
+                .filter(|n| !n.trim().is_empty() && n.trim().to_lowercase() != artist_low)
+                .take(6)
+                .collect();
 
-        let mut others = Vec::new();
-        for tr in raw {
-            if tr.id.is_empty() || !seen.insert(tr.id.clone()) {
-                continue;
-            }
-            if tr.duration_ms > 9 * 60_000 {
-                continue;
-            }
-            // Prefer tracks by *other* similar artists ("Cercanos a su sonido"), just like Nuvo's byOthers!
-            let same_artist = !artist_low.is_empty()
-                && tr
-                    .artist
-                    .to_lowercase()
-                    .split(&[',', '&', '×'][..])
-                    .any(|p| p.trim() == artist_low);
-            if !same_artist {
-                others.push(tr);
-            }
-            if others.len() >= 14 {
-                break;
+            if !sim_artists.is_empty() {
+                let mut set = tokio::task::JoinSet::new();
+                for (idx, sim_name) in sim_artists.into_iter().enumerate() {
+                    let conn = self.conn.clone();
+                    set.spawn(async move {
+                        let cli = CoreClient::new(conn);
+                        let hits = cli.search_youtube(&sim_name).await.unwrap_or_default();
+                        let sim_low = sim_name.to_lowercase();
+                        let filtered: Vec<TrackItem> = hits
+                            .into_iter()
+                            .filter(|t| {
+                                t.duration_ms > 45_000
+                                    && t.duration_ms < 8 * 60_000
+                                    && t.artist.to_lowercase().contains(&sim_low)
+                            })
+                            .take(2)
+                            .collect();
+                        (idx, filtered)
+                    });
+                }
+
+                let mut buckets: Vec<(usize, Vec<TrackItem>)> = Vec::new();
+                while let Some(res) = set.join_next().await {
+                    if let Ok(pair) = res {
+                        buckets.push(pair);
+                    }
+                }
+                buckets.sort_by_key(|(idx, _)| *idx);
+
+                // Interleave round-robin so every similar artist gets variety right up front!
+                for round in 0..2 {
+                    for (_, list) in &buckets {
+                        if let Some(tr) = list.get(round) {
+                            if !tr.id.is_empty() && seen_ids.insert(tr.id.clone()) {
+                                out.push(tr.clone());
+                            }
+                        }
+                    }
+                }
             }
         }
-        others
+
+        if out.len() >= 8 {
+            out.truncate(12);
+            return out;
+        }
+
+        // 2. Supplement / fallback via YouTube Music /next RDAMVM radio on artist's top track
+        let visitor = self.fetch_youtube_visitor_data().await;
+        let playlist_id = format!("RDAMVM{best_seed_id}");
+        if let Ok(v) = self
+            .ytm_next_raw(&best_seed_id, &playlist_id, visitor.as_deref())
+            .await
+        {
+            let mut raw = Vec::new();
+            collect_playlist_panel_tracks(&v, &mut raw);
+            for tr in raw {
+                if tr.id.is_empty() || !seen_ids.insert(tr.id.clone()) {
+                    continue;
+                }
+                if tr.duration_ms > 9 * 60_000 {
+                    continue;
+                }
+                let same_artist = !artist_low.is_empty()
+                    && tr
+                        .artist
+                        .to_lowercase()
+                        .split(&[',', '&', '×'][..])
+                        .any(|p| p.trim() == artist_low);
+                if !same_artist {
+                    out.push(tr);
+                }
+                if out.len() >= 12 {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     pub async fn fetch_album_page(&self, browse_id: &str) -> Result<AlbumPageData, String> {

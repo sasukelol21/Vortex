@@ -20,8 +20,8 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
             let oy = (h - side) / 2;
             let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
 
-            // 2. Resize cleanly to 192x192 (razor sharp up to 176px cards while saving 44% RAM/VRAM!)
-            let target = 192u32;
+            // 2. Resize cleanly to 128x128 (fits 128x128 GPU atlas bin = 4x more slots & 56% less RAM!)
+            let target = 128u32;
             let mut sq = if side != target {
                 ::image::imageops::resize(
                     &cropped,
@@ -36,8 +36,8 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
             // 3. Extract vibrant dominant accent color (ignoring very dark/bright washed pixels)
             let accent = extract_accent(&sq);
 
-            // 4. Apply silky anti-aliased SDF rounded corners (radius = 14 px on 192x192 ≈ 7%)
-            round_corners_aa(&mut sq, 14.0);
+            // 4. Apply silky anti-aliased SDF rounded corners (radius = 10 px on 128x128 ≈ 8%)
+            round_corners_aa(&mut sq, 10.0);
 
             let pixels = sq.into_raw();
             return ProcessedCover {
@@ -74,7 +74,7 @@ pub fn process_profile_avatar_bytes(raw: &[u8]) -> Option<ProcessedProfileAvatar
     let ox = (w - side) / 2;
     let oy = (h - side) / 2;
     let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
-    let target = 192u32;
+    let target = 160u32;
     let sq = if side != target {
         ::image::imageops::resize(&cropped, target, target, ::image::imageops::FilterType::Triangle)
     } else {
@@ -82,13 +82,14 @@ pub fn process_profile_avatar_bytes(raw: &[u8]) -> Option<ProcessedProfileAvatar
     };
 
     let mut tile_img = sq.clone();
-    round_corners_aa(&mut tile_img, 30.0);
+    round_corners_aa(&mut tile_img, 25.0);
 
-    let mut circle_img = sq;
-    let half = target as f32 * 0.5;
+    let circle_sz = 64u32;
+    let mut circle_img = ::image::imageops::resize(&sq, circle_sz, circle_sz, ::image::imageops::FilterType::Triangle);
+    let half = circle_sz as f32 * 0.5;
     let r = half - 1.0;
-    for y in 0..target {
-        for x in 0..target {
+    for y in 0..circle_sz {
+        for x in 0..circle_sz {
             let dx = (x as f32 + 0.5) - half;
             let dy = (y as f32 + 0.5) - half;
             let dist = (dx * dx + dy * dy).sqrt();
@@ -102,7 +103,7 @@ pub fn process_profile_avatar_bytes(raw: &[u8]) -> Option<ProcessedProfileAvatar
 
     Some(ProcessedProfileAvatar {
         tile: image::Handle::from_rgba(target, target, tile_img.into_raw()),
-        circle: image::Handle::from_rgba(target, target, circle_img.into_raw()),
+        circle: image::Handle::from_rgba(circle_sz, circle_sz, circle_img.into_raw()),
     })
 }
 
@@ -117,7 +118,7 @@ pub fn process_circle_cover_bytes(raw: &[u8]) -> ProcessedCover {
             let ox = (w - side) / 2;
             let oy = (h - side) / 2;
             let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
-            let target = 192u32;
+            let target = 128u32;
             let mut sq = if side != target {
                 ::image::imageops::resize(
                     &cropped,
@@ -171,9 +172,9 @@ pub fn process_artist_backdrop(raw: &[u8], deep: Color) -> ProcessedArtistBackdr
             let accent = extract_accent(&rgba);
 
             // === LAYER 1: Sharp wide banner framed at Nuvo's exact `object-position: 50% 32%` ===
-            // Target aspect ~2.85 (1280x448 saves 36% RAM/VRAM with identical GPU bilinear clarity!)
-            let target_w = 1280u32;
-            let target_h = 448u32;
+            // Target aspect ~2.85 (960x336 saves 44% GPU atlas + RAM while staying crisp!)
+            let target_w = 960u32;
+            let target_h = 336u32;
             let target_aspect = target_w as f32 / target_h as f32;
             let src_aspect = w as f32 / h as f32;
 
