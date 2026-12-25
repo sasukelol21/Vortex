@@ -368,6 +368,7 @@ pub enum Message {
     OpenTrackLyrics(TrackItem),
     ChooseTrackSource(TrackItem),
     SaveTrackToFile(TrackItem),
+    ToggleLikeTrackFromMenu(TrackItem),
     ToggleDislikeTrack(TrackItem),
     RemovePlaylistItemFromMenu(String, String),
     TrackNoteDraftChanged(String),
@@ -3864,6 +3865,17 @@ impl VortexApp {
                     },
                     Message::ActionMessage,
                 )
+            }
+            Message::ToggleLikeTrackFromMenu(tr) => {
+                self.track_menu = None;
+                let was_liked = self.liked_ids.contains(&tr.id);
+                let t = self.update(Message::ToggleLike(tr.clone()));
+                self.toast = Some(if was_liked {
+                    format!("Quitada de Me gusta: «{}»", tr.title)
+                } else {
+                    format!("Guardada en Me gusta: «{}»", tr.title)
+                });
+                t
             }
             Message::ToggleDislikeTrack(tr) => {
                 self.track_menu = None;

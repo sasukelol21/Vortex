@@ -20,6 +20,7 @@ pub fn track_context_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element
         return Space::new(0, 0).into();
     };
     let tr = &ctx.track;
+    let is_liked = app.liked_ids.contains(&tr.id);
     let is_disliked = app.config.disliked_ids.iter().any(|id| id == &tr.id);
     let existing_note = app.config.track_notes.get(&tr.id);
     let existing_trim = app.config.track_trims.get(&tr.id);
@@ -112,6 +113,17 @@ pub fn track_context_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element
                     Message::StartTrackRadio(tr.clone()),
                 ),
                 sep(),
+                item(
+                    icons::heart(14.0, if is_liked { p.accent } else { p.ink2 }, is_liked).into(),
+                    if is_liked {
+                        "Quitar de Me gusta"
+                    } else {
+                        "Guardar en Me gusta"
+                    },
+                    false,
+                    false,
+                    Message::ToggleLikeTrackFromMenu(tr.clone()),
+                ),
                 item(
                     icons::playlists(14.0, p.ink2).into(),
                     "Añadir a playlist",

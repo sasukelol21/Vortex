@@ -390,7 +390,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     content = content.push(
         row![
             icons::radio(18.0, p.ink),
-            txt_semi("Algo nuevo").size(19).color(p.ink),
+            txt_bold("Algo nuevo").size(20).color(p.ink),
             horizontal_space(),
             home_layout_switcher(app, p),
         ]
@@ -402,8 +402,8 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         let empty = container(
             column![
                 icons::vortex_logo(48.0, p.accent),
-                text("Bienvenido a Vortex").size(26).color(p.ink),
-                text("Añade tus carpetas de música, busca canciones en YouTube y SoundCloud o pega cualquier enlace arriba.")
+                txt_bold("Bienvenido a Vortex").size(26).color(p.ink),
+                txt("Añade tus carpetas de música, busca canciones en YouTube y SoundCloud o pega cualquier enlace arriba.")
                     .size(14)
                     .color(p.ink2),
                 Space::with_height(8),
@@ -706,7 +706,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 Space::with_height(6),
                 row![
                     icons::music_note(16.0, p.ink),
-                    txt_semi("Canciones para ti").size(17).color(p.ink),
+                    txt_bold("Canciones para ti").size(18).color(p.ink),
                     horizontal_space(),
                     button(icons::refresh(14.0, p.ink2))
                         .width(30)
@@ -827,7 +827,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     Space::with_height(10),
                     row![
                         icons::radio(16.0, p.ink),
-                        txt_semi(format!("Más como {artist_name}")).size(17).color(p.ink),
+                        txt_bold(format!("Más como {artist_name}")).size(18).color(p.ink),
                         horizontal_space(),
                         button(icons::refresh(14.0, p.ink2))
                             .width(30)
@@ -933,7 +933,7 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             Space::with_height(12),
             row![
                 icons::shuffle(16.0, p.ink),
-                txt_semi("Tu música en aleatorio").size(17).color(p.ink),
+                txt_bold("Tu música en aleatorio").size(18).color(p.ink),
                 horizontal_space(),
                 button(icons::refresh(14.0, p.ink2))
                     .width(30)
@@ -973,7 +973,7 @@ fn home_bento_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -
 
     let header = row![
         icons::sparkles(18.0, p.accent),
-        txt_semi("Inicio · Mosaico").size(19).color(p.ink),
+        txt_bold("Inicio · Mosaico").size(20).color(p.ink),
         horizontal_space(),
         home_layout_switcher(app, p),
     ]
@@ -1257,7 +1257,7 @@ fn home_editorial_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palett
 
     let header = row![
         icons::sparkles(18.0, p.accent),
-        txt_semi("Inicio · Editorial").size(19).color(p.ink),
+        txt_bold("Inicio · Editorial").size(20).color(p.ink),
         horizontal_space(),
         home_layout_switcher(app, p),
     ]
@@ -1364,7 +1364,7 @@ fn home_editorial_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palett
         spotlight,
         row![
             icons::music_note(16.0, p.ink),
-            txt_semi("Explora tu colección").size(17).color(p.ink),
+            txt_bold("Explora tu colección").size(18).color(p.ink),
             horizontal_space(),
             button(icons::refresh(15.0, p.ink2))
                 .width(30)
@@ -1397,7 +1397,7 @@ fn home_editorial_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palett
 fn home_compact_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -> Element<'a, Message> {
     let header = row![
         icons::music_note(18.0, p.accent),
-        txt_semi("Inicio · Compacto").size(19).color(p.ink),
+        txt_bold("Inicio · Compacto").size(20).color(p.ink),
         horizontal_space(),
         home_layout_switcher(app, p),
     ]
@@ -1556,7 +1556,7 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let controls = container(
         column![
             row![
-                text("Buscar y enlaces").size(22).color(p.ink),
+                txt_bold("Buscar y enlaces").size(26).color(p.ink),
                 horizontal_space(),
                 source_chip("Todo", SearchSource::All, app.search_source, p),
                 source_chip("YouTube Music", SearchSource::YouTube, app.search_source, p),
@@ -1771,8 +1771,8 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                         column![
                             heart_tile,
                             Space::with_height(8),
-                            text("Canciones que te gustan").size(14).color(p.ink),
-                            text(format!("{} canciones", app.liked_tracks.len()))
+                            txt_semi("Canciones que te gustan").size(14).color(p.ink),
+                            txt(format!("{} canciones", app.liked_tracks.len()))
                                 .size(11)
                                 .color(p.ink3),
                         ]
@@ -1810,8 +1810,8 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                         column![
                             cover_box(cov, 172.0, 14.0, p),
                             Space::with_height(8),
-                            text(pl.title.clone()).size(14).color(p.ink),
-                            text(format!("{} pistas", pl.track_count))
+                            txt_semi(pl.title.clone()).size(14).color(p.ink),
+                            txt(format!("{} pistas", pl.track_count))
                                 .size(11)
                                 .color(p.ink3),
                         ]
@@ -2047,7 +2047,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .width(Length::Fill)
     .style(glass_card_style(p));
 
-    let mut left_list = column![text("Tus playlists").size(16).color(p.ink)].spacing(6);
+    let mut left_list = column![txt_bold("Tus playlists").size(18).color(p.ink)].spacing(6);
     if app.playlists.is_empty() {
         left_list = left_list.push(text("Crea tu primera playlist arriba.").size(13).color(p.ink3));
     } else {
@@ -2088,7 +2088,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         let tracks: Vec<TrackItem> = app.selected_playlist_items.iter().map(|e| e.track.clone()).collect();
         right_items = right_items.push(
             row![
-                text(title).size(18).color(p.ink),
+                txt_bold(title).size(20).color(p.ink),
                 horizontal_space(),
                 button(text("Reproducir todo").size(12))
                     .padding([7, 14])
@@ -2143,7 +2143,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .spacing(16)
     .height(Length::Fill);
 
-    column![text("Playlists").size(24).color(p.ink), create_bar, split]
+    column![txt_bold("Playlists").size(28).color(p.ink), create_bar, split]
         .spacing(16)
         .padding([16, 28])
         .height(Length::Fill)
@@ -2173,7 +2173,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     ]
     .spacing(12);
 
-    let mut top_tracks_col = column![text("Canciones más escuchadas").size(17).color(p.ink)].spacing(6);
+    let mut top_tracks_col = column![txt_bold("Canciones más escuchadas").size(18).color(p.ink)].spacing(6);
     if app.stats.top_tracks.is_empty() {
         top_tracks_col = top_tracks_col.push(
             text("Escucha canciones al menos 30 s o hasta el final para ver tu top aquí.")
@@ -2215,7 +2215,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         }
     }
 
-    let mut top_artists_col = column![text("Artistas más escuchados").size(17).color(p.ink)].spacing(6);
+    let mut top_artists_col = column![txt_bold("Artistas más escuchados").size(18).color(p.ink)].spacing(6);
     if app.stats.top_artists.is_empty() {
         top_artists_col = top_artists_col.push(text("Sin datos de artistas todavía.").size(13).color(p.ink3));
     } else {
@@ -2244,7 +2244,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     }
 
     let content = column![
-        text("Estadísticas").size(24).color(p.ink),
+        txt_bold("Estadísticas").size(28).color(p.ink),
         kpis,
         row![
             container(top_tracks_col).padding(18).width(Length::FillPortion(6)).style(glass_card_style(p)),
@@ -3914,7 +3914,7 @@ fn kpi_card<'a>(label: &'a str, val: String, p: Palette) -> Element<'a, Message>
     container(
         column![
             text(label).size(12).color(p.ink3),
-            text(val).size(24).color(p.accent),
+            txt_bold(val).size(24).color(p.accent),
         ]
         .spacing(4),
     )
@@ -3951,7 +3951,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             Space::with_height(40),
             icons::lyrics(48.0, p.accent),
             Space::with_height(12),
-            text("Letras sincronizadas").size(18).color(p.ink),
+            txt_bold("Letras sincronizadas").size(20).color(p.ink),
         ]
         .align_x(Alignment::Center)
         .width(290)
@@ -4032,7 +4032,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let top = row![
         column![
-            text("Ecualizador de 10 bandas").size(24).color(p.ink),
+            txt_bold("Ecualizador de 10 bandas").size(28).color(p.ink),
             text("Diez bandas DSP biquad nativas en Rust sobre espectro en vivo").size(13).color(p.ink3),
         ]
         .spacing(4),
@@ -4140,7 +4140,7 @@ pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let header = row![
         column![
-            text("Tema").size(26).color(p.ink),
+            txt_bold("Tema").size(28).color(p.ink),
             text("Colores de la app, claro u oscuro y 7 variaciones de morado").size(13).color(p.ink3),
         ]
         .spacing(4),
@@ -4262,7 +4262,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    text("Vortex 1.0.0").size(24).color(p.ink),
+                    txt_bold("Vortex 1.0.0").size(24).color(p.ink),
                     text("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),
@@ -4308,7 +4308,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     let license = container(
         column![
-            text("Licencia y autoría").size(18).color(p.ink),
+            txt_bold("Licencia y autoría").size(18).color(p.ink),
             text("Copyright (C) 2026 sasukelol21 · Todos los derechos reservados (Source-Available).")
                 .size(13)
                 .color(p.ink2),

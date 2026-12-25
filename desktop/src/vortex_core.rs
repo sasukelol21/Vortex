@@ -1254,6 +1254,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(local) = dirs::data_local_dir() {
         candidates.push(local.join("Vortex").join("tools").join(name));
+        candidates.push(local.join("Vortex").join("data").join("nuvo").join("tools").join(name));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

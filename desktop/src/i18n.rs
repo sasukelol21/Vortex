@@ -187,6 +187,12 @@ fn lookup_exact(s: &str) -> Option<&'static str> {
 
         // Artist, Album, Stats & Lyrics
         "Canciones populares" => "Popular songs",
+        "Letras sincronizadas" => "Synced lyrics",
+        "Ecualizador de 10 bandas" => "10-band equalizer",
+        "Tus playlists" => "Your playlists",
+        "Buscar y enlaces" => "Search & links",
+        "Bienvenido a Vortex" => "Welcome to Vortex",
+        "Canciones que te gustan" => "Liked songs",
         "Álbumes y sencillos" => "Albums & singles",
         "Artistas similares" => "Similar artists",
         "Mostrar todo" => "Show all",
@@ -237,6 +243,8 @@ fn lookup_exact(s: &str) -> Option<&'static str> {
         // Track Context Menu
         "Reproducir siguiente" => "Play next",
         "Iniciar radio" => "Start radio",
+        "Guardar en Me gusta" => "Save to Liked",
+        "Quitar de Me gusta" => "Remove from Liked",
         "Añadir a playlist" => "Add to playlist",
         "Ir al artista" => "Go to artist",
         "Ver letras" => "View lyrics",

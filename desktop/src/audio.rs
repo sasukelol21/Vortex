@@ -12,6 +12,14 @@ use std::time::Duration;
 use std::os::windows::process::CommandExt;
 
 use rodio::{Decoder, OutputStream, Sink, Source};
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{Decoder as SymDecoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymError;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
 
 use crate::vortex_core::find_ffmpeg;
 
@@ -1152,6 +1160,209 @@ impl<S: Source<Item = f32>> Source for SoundDspSource<S> {
     }
 }
 
+/// 100% Pure-Rust streaming audio decoder built directly on Symphonia 0.5.
+/// Handles YouTube DASH fragmented MP4 (`ftypdash` / `moof` + `mdat`), AAC, MP3, FLAC, OGG Vorbis,
+/// and WAV natively with accurate seeking and ZERO external `ffmpeg.exe` required!
+struct SymphoniaPcmSource {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn SymDecoder>,
+    track_id: u32,
+    sample_rate: u32,
+    src_channels: usize,
+    total_duration: Option<Duration>,
+    buf: Vec<f32>,
+    pos: usize,
+    eof: bool,
+}
+
+impl SymphoniaPcmSource {
+    fn open(path: &std::path::Path, start_ms: u64) -> Result<Self, String> {
+        let file = File::open(path)
+            .map_err(|e| format!("No se pudo abrir el archivo de audio: {e}"))?;
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                mss,
+                &FormatOptions {
+                    enable_gapless: true,
+                    ..Default::default()
+                },
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| format!("Formato de audio no soportado: {e}"))?;
+
+        let mut format = probed.format;
+        let track = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| "No se encontró pista de audio reproducible".to_string())?;
+        let track_id = track.id;
+        let codec_params = track.codec_params.clone();
+
+        let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
+        let src_channels = codec_params
+            .channels
+            .map(|c| c.count())
+            .unwrap_or(2)
+            .max(1);
+
+        let total_duration = codec_params.n_frames.and_then(|frames| {
+            codec_params.time_base.map(|tb| {
+                let t = tb.calc_time(frames);
+                Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)
+            })
+        });
+
+        let decoder = symphonia::default::get_codecs()
+            .make(&codec_params, &DecoderOptions::default())
+            .map_err(|e| format!("No se pudo inicializar el decodificador de audio: {e}"))?;
+
+        if start_ms > 0 {
+            let secs = start_ms / 1000;
+            let frac = ((start_ms % 1000) as f64) / 1000.0;
+            let _ = format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: Time::new(secs, frac),
+                    track_id: Some(track_id),
+                },
+            );
+        }
+
+        let mut src = Self {
+            format,
+            decoder,
+            track_id,
+            sample_rate,
+            src_channels,
+            total_duration,
+            buf: Vec::new(),
+            pos: 0,
+            eof: false,
+        };
+        // Prime the first packet so we validate decodability & real sample rate/channels up front!
+        src.decode_next_packet();
+        if src.buf.is_empty() && src.eof {
+            return Err("El flujo de audio no contiene muestras reproducibles".into());
+        }
+        Ok(src)
+    }
+
+    fn decode_next_packet(&mut self) {
+        self.buf.clear();
+        self.pos = 0;
+
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(p) => p,
+                Err(SymError::IoError(_)) => {
+                    self.eof = true;
+                    return;
+                }
+                Err(SymError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(_) => {
+                    self.eof = true;
+                    return;
+                }
+            };
+
+            if packet.track_id() != self.track_id {
+                continue;
+            }
+
+            match self.decoder.decode(&packet) {
+                Ok(decoded) => {
+                    let frames = decoded.frames();
+                    if frames == 0 {
+                        continue;
+                    }
+                    let spec = *decoded.spec();
+                    self.sample_rate = spec.rate;
+                    let ch = spec.channels.count().max(1);
+                    self.src_channels = ch;
+
+                    let mut sbuf = SampleBuffer::<f32>::new(frames as u64, spec);
+                    sbuf.copy_interleaved_ref(decoded);
+                    let raw = sbuf.samples();
+                    if ch == 2 {
+                        self.buf.extend_from_slice(raw);
+                    } else if ch == 1 {
+                        self.buf.reserve(raw.len() * 2);
+                        for &s in raw {
+                            self.buf.push(s);
+                            self.buf.push(s);
+                        }
+                    } else {
+                        self.buf.reserve(frames * 2);
+                        for frame in raw.chunks_exact(ch) {
+                            self.buf.push(frame[0]);
+                            self.buf.push(frame[1]);
+                        }
+                    }
+                    if !self.buf.is_empty() {
+                        return;
+                    }
+                }
+                Err(SymError::DecodeError(_)) => continue,
+                Err(SymError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(_) => {
+                    self.eof = true;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Iterator for SymphoniaPcmSource {
+    type Item = f32;
+
+    #[inline]
+    fn next(&mut self) -> Option<f32> {
+        if self.pos >= self.buf.len() {
+            if self.eof {
+                return None;
+            }
+            self.decode_next_packet();
+            if self.pos >= self.buf.len() {
+                return None;
+            }
+        }
+        let s = self.buf[self.pos];
+        self.pos += 1;
+        Some(s)
+    }
+}
+
+impl Source for SymphoniaPcmSource {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        2
+    }
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.total_duration
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AudioSource {
     File(PathBuf),
@@ -1240,7 +1451,29 @@ impl AudioEngine {
                                 ffmpeg: &Option<PathBuf>,
                                 dur_atomic: &Arc<AtomicU64>|
              -> Result<(Sink, Option<Arc<Mutex<Option<Child>>>>), String> {
-                // Prefer zero-bloat streaming ffmpeg pipe (< 16 KB RAM, instant `-ss` seek on ALL codecs!)
+                // 1. Primary: 100% pure-Rust Symphonia streaming decoder (handles YouTube ftypdash M4A/AAC,
+                // MP3, FLAC, OGG Vorbis, WAV natively with ZERO external ffmpeg.exe needed!)
+                if let Ok(sym_src) = SymphoniaPcmSource::open(path, start_ms) {
+                    if probe_dur {
+                        if let Some(d) = sym_src.total_duration() {
+                            dur_atomic.store(d.as_millis() as u64, Ordering::Relaxed);
+                        }
+                    }
+                    let dsp = SoundDspSource::new(sym_src, eq_bg.clone());
+                    let new_sink = Sink::try_new(handle)
+                        .map_err(|e| format!("Error de salida de audio: {e}"))?;
+                    new_sink.set_volume(cur_volume);
+                    new_sink.set_speed(cur_speed);
+                    new_sink.append(dsp);
+                    if was_paused {
+                        new_sink.pause();
+                    } else {
+                        new_sink.play();
+                    }
+                    return Ok((new_sink, None));
+                }
+
+                // 2. Fallback: ffmpeg pipe for exotic formats (e.g. WebM/Opus, WMA) if installed
                 if let Some(ref ff) = ffmpeg {
                     let dur_arg = if probe_dur {
                         Some(dur_atomic.clone())
@@ -1263,7 +1496,7 @@ impl AudioEngine {
                     }
                 }
 
-                // Fallback: streaming native Symphonia/rodio decoder (also 0 full-track PCM allocation!)
+                // 3. Final fallback: rodio default decoder
                 let file = File::open(path)
                     .map_err(|e| format!("No se pudo abrir el archivo de audio: {e}"))?;
                 let decoder = Decoder::new(BufReader::new(file))
@@ -1516,6 +1749,43 @@ impl AudioEngine {
     pub fn acknowledge_finished(&self) {
         if let Ok(mut st) = self.state.lock() {
             st.finished = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symphonia_decodes_cached_youtube_dash_m4a() {
+        if let Some(local) = dirs::data_local_dir() {
+            let sample = local.join("Vortex").join("cache").join("yt_audio").join("VJDbgtc692k.m4a");
+            if sample.is_file() {
+                let mut src = SymphoniaPcmSource::open(&sample, 0).expect("must open ftypdash m4a");
+                assert!(src.sample_rate() >= 22050);
+                let mut non_zero = 0usize;
+                let mut count = 0usize;
+                for s in (&mut src).take(48_000) {
+                    count += 1;
+                    if s.abs() > 1e-5 {
+                        non_zero += 1;
+                    }
+                }
+                assert!(count >= 40_000, "decoded too few samples: {count}");
+                assert!(non_zero > 1000, "decoded audio was silent!");
+
+                // Also test full AudioEngine playback timeline progression (at volume 0.0 so test is silent)
+                let engine = AudioEngine::new(false, [0.0; 10]);
+                engine.play(AudioSource::File(sample.clone()), 0.0, 1.0);
+                std::thread::sleep(Duration::from_millis(900));
+                let snap = engine.snapshot();
+                println!("ENGINE_SNAP={snap:?}");
+                assert!(snap.error.is_none(), "AudioEngine error: {:?}", snap.error);
+                assert!(snap.is_playing, "AudioEngine not playing: {snap:?}");
+                assert!(snap.position_ms >= 300, "AudioEngine stuck at {} ms!", snap.position_ms);
+                engine.stop();
+            }
         }
     }
 }
