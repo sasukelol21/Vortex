@@ -1788,4 +1788,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn soundcloud_hls_aac_fetches_and_plays() {
+        if std::env::var_os("RUN_SC_LIVE_TEST").is_none() {
+            return;
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let core = std::sync::Arc::new(crate::vortex_core::VortexCore::new("default").unwrap());
+        let api = crate::api::CoreClient::new(core);
+        let src = rt
+            .block_on(api.fetch_soundcloud_audio("sc:523854087"))
+            .expect("must fetch SoundCloud HLS AAC");
+        let AudioSource::File(path) = src else {
+            panic!("expected file path");
+        };
+        let bytes_len = std::fs::metadata(&path).unwrap().len();
+        println!("SC_FILE={} SIZE={bytes_len}", path.display());
+        assert!(bytes_len > 100_000);
+        let mut dec = SymphoniaPcmSource::open(&path, 0).expect("must decode SoundCloud fMP4 m4a");
+        let samples: Vec<f32> = (&mut dec).take(32_000).collect();
+        let non_zero = samples.iter().filter(|s| s.abs() > 1e-5).count();
+        println!("SC_DECODED={} NON_ZERO={} SR={}", samples.len(), non_zero, dec.sample_rate());
+        assert!(samples.len() == 32_000 && non_zero > 1000);
+    }
 }

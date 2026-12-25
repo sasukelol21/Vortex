@@ -1741,7 +1741,21 @@ impl CoreClient {
 
         match track.source {
             TrackSource::Local => unreachable!(),
-            TrackSource::SoundCloud => self.fetch_soundcloud_audio(&track.id).await,
+            TrackSource::SoundCloud => match self.fetch_soundcloud_audio(&track.id).await {
+                Ok(src) => Ok(src),
+                Err(sc_err) => {
+                    // Automatic YouTube fallback if a SoundCloud track is geo-blocked or Go+ restricted
+                    let query = format!("{} {}", track.artist, track.title);
+                    if let Ok(yt_hits) = self.search_youtube(&query).await {
+                        if let Some(first) = yt_hits.first() {
+                            if let Ok(yt_src) = self.fetch_youtube_audio(&first.id).await {
+                                return Ok(yt_src);
+                            }
+                        }
+                    }
+                    Err(sc_err)
+                }
+            },
             TrackSource::YouTube => match self.fetch_youtube_audio(&track.id).await {
                 Ok(src) => Ok(src),
                 Err(yt_err) => {
@@ -1760,7 +1774,7 @@ impl CoreClient {
         }
     }
 
-    async fn fetch_soundcloud_audio(&self, track_id: &str) -> Result<crate::audio::AudioSource, String> {
+    pub async fn fetch_soundcloud_audio(&self, track_id: &str) -> Result<crate::audio::AudioSource, String> {
         let num_id = track_id.strip_prefix("sc:").unwrap_or(track_id);
         let safe_id: String = num_id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if safe_id.is_empty() {
@@ -1768,7 +1782,7 @@ impl CoreClient {
         }
 
         // Check local SoundCloud disk cache first
-        for ext in ["mp3", "m4a", "ogg"] {
+        for ext in ["m4a", "mp3", "ogg"] {
             let cached = self.conn.sc_cache_dir.join(format!("{safe_id}.{ext}"));
             if cached.is_file() && cached.metadata().map(|m| m.len() > 2048).unwrap_or(false) {
                 return Ok(crate::audio::AudioSource::File(cached));
@@ -1779,6 +1793,7 @@ impl CoreClient {
             .soundcloud_client_id()
             .await
             .ok_or_else(|| "No se pudo conectar con SoundCloud".to_string())?;
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36";
         let meta_url = format!(
             "https://api-v2.soundcloud.com/tracks/{safe_id}?client_id={}",
             urlencoding::encode(&cid)
@@ -1786,6 +1801,7 @@ impl CoreClient {
         let meta_resp = self
             .http
             .get(&meta_url)
+            .header("User-Agent", ua)
             .send()
             .await
             .map_err(|e| format!("Error consultando pista de SoundCloud: {e}"))?;
@@ -1793,99 +1809,157 @@ impl CoreClient {
             return Err(format!("SoundCloud respondió HTTP {}", meta_resp.status().as_u16()));
         }
         let v: Value = meta_resp.json().await.map_err(|e| e.to_string())?;
+        let track_auth = v
+            .get("track_authorization")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
         let transcodings = v
             .pointer("/media/transcodings")
             .and_then(|x| x.as_array())
             .ok_or_else(|| "SoundCloud no ofreció flujos de audio".to_string())?;
 
-        // Prefer progressive MP3 first, then HLS MP3
-        let mut chosen_prog: Option<String> = None;
-        let mut chosen_hls: Option<String> = None;
+        // Rank transcodings: prefer non-snipped progressive MP3, then HLS AAC/fMP4 (160k), then HLS MP3
+        let mut candidates: Vec<(u8, String, String, String)> = Vec::new();
         for tc in transcodings {
-            let proto = tc.pointer("/format/protocol").and_then(|x| x.as_str()).unwrap_or("");
-            let mime = tc.pointer("/format/mime_type").and_then(|x| x.as_str()).unwrap_or("");
+            let proto = tc
+                .pointer("/format/protocol")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mime = tc
+                .pointer("/format/mime_type")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let snipped = tc.get("snipped").and_then(|x| x.as_bool()).unwrap_or(false);
             let Some(u) = tc.get("url").and_then(|x| x.as_str()) else {
                 continue;
             };
-            if proto == "progressive" && mime.contains("mpeg") {
-                chosen_prog = Some(u.to_string());
-                break;
-            }
-            if proto == "hls" && mime.contains("mpeg") && chosen_hls.is_none() {
-                chosen_hls = Some(u.to_string());
-            }
+            let base_rank: u8 = if proto == "progressive" && mime.contains("mpeg") {
+                0
+            } else if proto == "hls" && mime.contains("mp4") {
+                1
+            } else if proto == "hls" && mime.contains("mpeg") {
+                2
+            } else {
+                continue;
+            };
+            let rank = if snipped { base_rank + 10 } else { base_rank };
+            candidates.push((rank, proto, mime, u.to_string()));
         }
+        candidates.sort_by_key(|c| c.0);
 
-        if let Some(prog_api) = chosen_prog {
-            let sep = if prog_api.contains('?') { '&' } else { '?' };
-            let resolve_u = format!("{prog_api}{sep}client_id={}", urlencoding::encode(&cid));
-            let rv: Value = self
-                .http
-                .get(&resolve_u)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Some(stream_url) = rv.get("url").and_then(|x| x.as_str()) {
-                let bytes = self
-                    .http
-                    .get(stream_url)
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .bytes()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if bytes.len() > 2048 {
-                    let target = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3"));
-                    let _ = tokio::fs::write(&target, &bytes).await;
-                    return Ok(crate::audio::AudioSource::File(target));
+        for (_, proto, mime, tc_url) in candidates {
+            let sep = if tc_url.contains('?') { '&' } else { '?' };
+            let mut resolve_u = format!("{tc_url}{sep}client_id={}", urlencoding::encode(&cid));
+            if !track_auth.is_empty() {
+                resolve_u.push_str(&format!(
+                    "&track_authorization={}",
+                    urlencoding::encode(&track_auth)
+                ));
+            }
+            let Ok(r_resp) = self.http.get(&resolve_u).header("User-Agent", ua).send().await else {
+                continue;
+            };
+            if !r_resp.status().is_success() {
+                continue;
+            }
+            let Ok(rv) = r_resp.json::<Value>().await else {
+                continue;
+            };
+            let Some(stream_url) = rv.get("url").and_then(|x| x.as_str()) else {
+                continue;
+            };
+
+            if proto == "progressive" {
+                let Ok(b_resp) = self.http.get(stream_url).header("User-Agent", ua).send().await else {
+                    continue;
+                };
+                if !b_resp.status().is_success() {
+                    continue;
                 }
-            }
-        }
-
-        if let Some(hls_api) = chosen_hls {
-            let sep = if hls_api.contains('?') { '&' } else { '?' };
-            let resolve_u = format!("{hls_api}{sep}client_id={}", urlencoding::encode(&cid));
-            let rv: Value = self
-                .http
-                .get(&resolve_u)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Some(m3u8_url) = rv.get("url").and_then(|x| x.as_str()) {
-                let m3u8 = self
-                    .http
-                    .get(m3u8_url)
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .text()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let seg_urls: Vec<String> = m3u8
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#') && l.starts_with("http"))
-                    .map(String::from)
-                    .collect();
-                let mut combined = Vec::new();
-                for seg in seg_urls {
-                    if let Ok(r) = self.http.get(&seg).send().await {
-                        if let Ok(b) = r.bytes().await {
-                            combined.extend_from_slice(&b);
+                if let Ok(bytes) = b_resp.bytes().await {
+                    if bytes.len() > 2048 {
+                        let target = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3"));
+                        let tmp = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3.part"));
+                        if tokio::fs::write(&tmp, &bytes).await.is_ok()
+                            && tokio::fs::rename(&tmp, &target).await.is_ok()
+                        {
+                            return Ok(crate::audio::AudioSource::File(target));
                         }
                     }
                 }
-                if combined.len() > 2048 {
-                    let target = self.conn.sc_cache_dir.join(format!("{safe_id}.mp3"));
-                    let _ = tokio::fs::write(&target, &combined).await;
-                    return Ok(crate::audio::AudioSource::File(target));
+            } else if proto == "hls" {
+                let Ok(m_resp) = self.http.get(stream_url).header("User-Agent", ua).send().await else {
+                    continue;
+                };
+                if !m_resp.status().is_success() {
+                    continue;
+                }
+                let Ok(m3u8) = m_resp.text().await else {
+                    continue;
+                };
+
+                // Extract optional `#EXT-X-MAP:URI="..."` init segment (required for fMP4 AAC!) + all media segments
+                let mut part_urls: Vec<String> = Vec::new();
+                for line in m3u8.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("#EXT-X-MAP:") {
+                        if let Some(uri_pos) = rest.find("URI=\"") {
+                            let after = &rest[uri_pos + 5..];
+                            if let Some(end) = after.find('"') {
+                                let init_u = &after[..end];
+                                if init_u.starts_with("http") {
+                                    part_urls.push(init_u.to_string());
+                                }
+                            }
+                        }
+                    } else if !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.starts_with("http") {
+                        part_urls.push(trimmed.to_string());
+                    }
+                }
+                if part_urls.is_empty() {
+                    continue;
+                }
+
+                // Download all HLS segments in parallel (up to 6 concurrent connections) preserving exact order!
+                let sem = Arc::new(tokio::sync::Semaphore::new(6));
+                let mut set = tokio::task::JoinSet::new();
+                for (idx, seg_url) in part_urls.into_iter().enumerate() {
+                    let permit_sem = sem.clone();
+                    let http = self.http.clone();
+                    set.spawn(async move {
+                        let _permit = permit_sem.acquire_owned().await.ok();
+                        let r = http.get(&seg_url).header("User-Agent", ua).send().await.ok()?;
+                        if !r.status().is_success() {
+                            return None;
+                        }
+                        let b = r.bytes().await.ok()?;
+                        Some((idx, b))
+                    });
+                }
+                let mut parts: Vec<(usize, Bytes)> = Vec::new();
+                while let Some(res) = set.join_next().await {
+                    if let Ok(Some(pair)) = res {
+                        parts.push(pair);
+                    }
+                }
+                parts.sort_by_key(|(idx, _)| *idx);
+                let mut combined = Vec::new();
+                for (_, b) in parts {
+                    combined.extend_from_slice(&b);
+                }
+
+                if combined.len() > 4096 {
+                    let ext = if mime.contains("mp4") { "m4a" } else { "mp3" };
+                    let target = self.conn.sc_cache_dir.join(format!("{safe_id}.{ext}"));
+                    let tmp = self.conn.sc_cache_dir.join(format!("{safe_id}.{ext}.part"));
+                    if tokio::fs::write(&tmp, &combined).await.is_ok()
+                        && tokio::fs::rename(&tmp, &target).await.is_ok()
+                    {
+                        return Ok(crate::audio::AudioSource::File(target));
+                    }
                 }
             }
         }
