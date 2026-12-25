@@ -87,11 +87,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.MOBILE_EQ_PRESETS
 import com.vortex.music.model.Playlist
 import com.vortex.music.model.RepeatMode
 import com.vortex.music.model.ShareLinkCodec
 import com.vortex.music.model.TrackItem
+import com.vortex.music.model.TrackSource
+import com.vortex.music.model.VortexI18n
 import com.vortex.music.player.VortexPlayerController
 import com.vortex.music.player.VortexUiState
 import com.vortex.music.ui.theme.AuroraBackdrop
@@ -166,8 +169,13 @@ fun TrackRowItem(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
+            val subText = buildString {
+                append(track.artist)
+                if (track.source == TrackSource.SoundCloud) append(" · SoundCloud")
+                if (track.durationMs > 0L) append(" · ${formatMs(track.durationMs)}")
+            }
             Text(
-                text = if (track.durationMs > 0L) "${track.artist} · ${formatMs(track.durationMs)}" else track.artist,
+                text = subText,
                 color = palette.ink3,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -301,6 +309,8 @@ fun FullPlayerOverlay(
     onOpenPlaylistPicker: (TrackItem) -> Unit,
 ) {
     val track = state.currentTrack ?: return
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) } // 0=Now, 1=Letras, 2=Sonido, 3=Cola
     val liked = state.isLiked(track.id)
@@ -326,17 +336,17 @@ fun FullPlayerOverlay(
                 IconButton(onClick = onClose) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Cerrar",
+                        contentDescription = tr("Cerrar", "Close"),
                         tint = palette.ink,
                         modifier = Modifier.size(28.dp),
                     )
                 }
                 Text(
                     text = when (activeTab) {
-                        1 -> "Letras"
-                        2 -> "Sonido y DSP"
-                        3 -> "Cola (${state.queue.size})"
-                        else -> "Reproduciendo"
+                        1 -> tr("Letras", "Lyrics")
+                        2 -> tr("Sonido y DSP", "Sound & DSP")
+                        3 -> "${tr("Cola", "Queue")} (${state.queue.size})"
+                        else -> tr("Reproduciendo", "Now playing")
                     },
                     color = palette.ink2,
                     fontSize = 13.sp,
@@ -348,11 +358,11 @@ fun FullPlayerOverlay(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, shareText)
                     }
-                    context.startActivity(Intent.createChooser(sendIntent, "Compartir con Vortex"))
+                    context.startActivity(Intent.createChooser(sendIntent, tr("Compartir con Vortex", "Share with Vortex")))
                 }) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
-                        contentDescription = "Compartir",
+                        contentDescription = tr("Compartir", "Share"),
                         tint = palette.ink2,
                         modifier = Modifier.size(20.dp),
                     )
@@ -369,10 +379,10 @@ fun FullPlayerOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 val tabs = listOf(
-                    0 to "Portada",
-                    1 to "Letras",
-                    2 to "Sonido",
-                    3 to "Cola",
+                    0 to tr("Portada", "Cover"),
+                    1 to tr("Letras", "Lyrics"),
+                    2 to tr("Sonido", "Sound"),
+                    3 to tr("Cola", "Queue"),
                 )
                 tabs.forEach { (idx, label) ->
                     val sel = activeTab == idx
@@ -503,7 +513,7 @@ fun FullPlayerOverlay(
                                         Icon(Icons.Rounded.Lyrics, null, tint = palette.ink3, modifier = Modifier.size(40.dp))
                                         Spacer(Modifier.height(10.dp))
                                         Text(
-                                            "No se encontraron letras para esta pista",
+                                            tr("No se encontraron letras para esta pista", "No lyrics found for this track"),
                                             color = palette.ink3,
                                             fontSize = 14.sp,
                                             textAlign = TextAlign.Center,
@@ -561,8 +571,10 @@ fun FullPlayerOverlay(
                                         Icon(Icons.Rounded.Equalizer, null, tint = palette.accent)
                                         Spacer(Modifier.width(10.dp))
                                         Column {
-                                            Text("Ecualizador nativo", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                            Text("Preajuste: ${cfg.eqPreset}", color = palette.ink3, fontSize = 12.sp)
+                                            val presetDisp = MOBILE_EQ_PRESETS.find { it.name == cfg.eqPreset }?.label(cfg.language)
+                                                ?: if (cfg.eqPreset == "Personalizado") tr("Personalizado", "Custom") else cfg.eqPreset
+                                            Text(tr("Ecualizador nativo", "Native equalizer"), color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("${tr("Preajuste", "Preset")}: $presetDisp", color = palette.ink3, fontSize = 12.sp)
                                         }
                                     }
                                     Switch(
@@ -586,7 +598,7 @@ fun FullPlayerOverlay(
                                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                                         ) {
                                             Text(
-                                                text = preset.name,
+                                                text = preset.label(cfg.language),
                                                 color = if (active) Color(0xFF0E0818) else palette.ink2,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -636,7 +648,7 @@ fun FullPlayerOverlay(
                                         .padding(14.dp),
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Velocidad", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tr("Velocidad", "Speed"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                         Text("%.2f×".format(cfg.speed), color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Slider(
@@ -646,7 +658,7 @@ fun FullPlayerOverlay(
                                         colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
                                     )
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Tono (Pitch)", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tr("Tono (Pitch)", "Pitch"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                         Text("%.2f×".format(cfg.pitch), color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Slider(
@@ -666,16 +678,16 @@ fun FullPlayerOverlay(
                                         .padding(14.dp),
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Temporizador", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tr("Temporizador", "Sleep timer"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            text = state.sleepRemainingSec?.let { formatMs(it * 1000L) } ?: "Apagado",
+                                            text = state.sleepRemainingSec?.let { formatMs(it * 1000L) } ?: tr("Apagado", "Off"),
                                             color = palette.accent,
                                             fontSize = 12.sp,
                                         )
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(null to "No", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, lbl) ->
+                                        listOf(null to tr("No", "Off"), 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, lbl) ->
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(10.dp))
@@ -872,18 +884,18 @@ fun TrackOptionsSheet(
             }
             Spacer(Modifier.height(14.dp))
 
-            SheetActionRow(Icons.Rounded.PlayArrow, "Reproducir a continuación", palette) { onPlayNext(); onDismiss() }
-            SheetActionRow(Icons.AutoMirrored.Rounded.QueueMusic, "Añadir a la cola", palette) { onEnqueue(); onDismiss() }
+            SheetActionRow(Icons.Rounded.PlayArrow, VortexI18n.t("Reproducir a continuación", "Play next"), palette) { onPlayNext(); onDismiss() }
+            SheetActionRow(Icons.AutoMirrored.Rounded.QueueMusic, VortexI18n.t("Añadir a la cola", "Add to queue"), palette) { onEnqueue(); onDismiss() }
             SheetActionRow(
                 if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                if (liked) "Quitar de Me gusta" else "Añadir a Me gusta",
+                if (liked) VortexI18n.t("Quitar de Me gusta", "Remove from Liked") else VortexI18n.t("Guardar en Me gusta", "Save to Liked"),
                 palette,
             ) { onToggleLike(); onDismiss() }
-            SheetActionRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Añadir a una playlist…", palette) { onDismiss(); onAddToPlaylist() }
-            SheetActionRow(Icons.Rounded.Person, "Ir al artista (${track.artist})", palette) { onDismiss(); onGoToArtist() }
-            SheetActionRow(Icons.Rounded.Share, "Compartir enlace Vortex", palette) { onShare(); onDismiss() }
+            SheetActionRow(Icons.AutoMirrored.Rounded.PlaylistAdd, VortexI18n.t("Añadir a una playlist…", "Add to playlist…"), palette) { onDismiss(); onAddToPlaylist() }
+            SheetActionRow(Icons.Rounded.Person, VortexI18n.t("Ir al artista (${track.artist})", "Go to artist (${track.artist})"), palette) { onDismiss(); onGoToArtist() }
+            SheetActionRow(Icons.Rounded.Share, VortexI18n.t("Compartir enlace Vortex", "Share Vortex link"), palette) { onShare(); onDismiss() }
             if (onRemoveFromPlaylist != null) {
-                SheetActionRow(Icons.Rounded.DeleteOutline, "Quitar de esta playlist", palette) {
+                SheetActionRow(Icons.Rounded.DeleteOutline, VortexI18n.t("Quitar de esta playlist", "Remove from this playlist"), palette) {
                     onRemoveFromPlaylist()
                     onDismiss()
                 }
@@ -928,10 +940,10 @@ fun AddToPlaylistDialog(
         containerColor = palette.popover,
         titleContentColor = palette.ink,
         textContentColor = palette.ink2,
-        title = { Text("Añadir a playlist", fontWeight = FontWeight.Bold) },
+        title = { Text(VortexI18n.t("Añadir a playlist", "Add to playlist"), fontWeight = FontWeight.Bold) },
         text = {
             if (playlists.isEmpty()) {
-                Text("Aún no tienes playlists. Crea una nueva desde Biblioteca.")
+                Text(VortexI18n.t("Aún no tienes playlists. Crea una nueva desde Biblioteca.", "You don't have any playlists yet. Create one in Library."))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     playlists.forEach { pl ->
@@ -949,7 +961,7 @@ fun AddToPlaylistDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(pl.title, color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("${pl.tracks.size} pistas", color = palette.ink3, fontSize = 12.sp)
+                            Text(VortexI18n.t("${pl.tracks.size} pistas", "${pl.tracks.size} tracks"), color = palette.ink3, fontSize = 12.sp)
                         }
                     }
                 }
@@ -957,12 +969,12 @@ fun AddToPlaylistDialog(
         },
         confirmButton = {
             TextButton(onClick = { onDismiss(); onCreateNew() }) {
-                Text("Nueva playlist", color = palette.accent)
+                Text(VortexI18n.t("Nueva playlist", "New playlist"), color = palette.accent)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cerrar", color = palette.ink3)
+                Text(VortexI18n.t("Cerrar", "Close"), color = palette.ink3)
             }
         },
     )

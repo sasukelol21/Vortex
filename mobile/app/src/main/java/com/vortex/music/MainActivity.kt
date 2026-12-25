@@ -216,7 +216,9 @@ private fun VortexMobileRoot(
                     auroraEnabled = state.settings.auroraEnabled,
                     onSelectLanguage = { controller.setLanguage(it) },
                     onSelectProfile = { controller.selectProfile(it) },
-                    onCreateProfile = { name, color -> controller.createProfile(name, color) },
+                    onCreateProfile = { name, color, url, artist -> controller.createProfile(name, color, url, artist) },
+                    onUpdateProfile = { id, name, color, url, artist -> controller.updateProfile(id, name, color, url, artist) },
+                    onSearchArtists = { q -> controller.searchArtistsForAvatar(q) },
                     onDeleteProfile = { controller.deleteProfile(it) },
                 )
             } else {
@@ -394,7 +396,7 @@ private fun VortexMobileRoot(
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, shareText)
                         }
-                        context.startActivity(Intent.createChooser(sendIntent, "Compartir con Vortex"))
+                        context.startActivity(Intent.createChooser(sendIntent, VortexI18n.t("Compartir con Vortex", "Share with Vortex")))
                     },
                     onRemoveFromPlaylist = playlistCtxId?.let { pid ->
                         { controller.removeTrackFromPlaylist(pid, track.id) }

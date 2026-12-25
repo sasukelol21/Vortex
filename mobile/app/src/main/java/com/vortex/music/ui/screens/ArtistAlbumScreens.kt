@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.TrackItem
 import com.vortex.music.player.VortexPlayerController
 import com.vortex.music.player.VortexUiState
@@ -59,6 +60,8 @@ fun ArtistDetailScreen(
     bottomInsetPadding: Dp,
 ) {
     val artist = state.activeArtist ?: return
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -132,7 +135,7 @@ fun ArtistDetailScreen(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818), modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Reproducir", color = Color(0xFF0E0818), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         Row(
                             modifier = Modifier
@@ -146,7 +149,7 @@ fun ArtistDetailScreen(
                         ) {
                             Icon(Icons.Rounded.Shuffle, null, tint = palette.ink, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Aleatorio", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -164,7 +167,7 @@ fun ArtistDetailScreen(
         if (artist.tracks.isNotEmpty()) {
             item {
                 Text(
-                    "Canciones populares",
+                    tr("Canciones populares", "Popular songs"),
                     color = palette.ink,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -187,7 +190,7 @@ fun ArtistDetailScreen(
             item {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "Álbumes y sencillos",
+                    tr("Álbumes y sencillos", "Albums & singles"),
                     color = palette.ink,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -238,6 +241,8 @@ fun AlbumDetailScreen(
     bottomInsetPadding: Dp,
 ) {
     val album = state.activeAlbum ?: return
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -280,7 +285,7 @@ fun AlbumDetailScreen(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reproducir", color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                     Row(
                         modifier = Modifier
@@ -294,7 +299,7 @@ fun AlbumDetailScreen(
                     ) {
                         Icon(Icons.Rounded.Shuffle, null, tint = palette.ink)
                         Spacer(Modifier.width(6.dp))
-                        Text("Aleatorio", color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))

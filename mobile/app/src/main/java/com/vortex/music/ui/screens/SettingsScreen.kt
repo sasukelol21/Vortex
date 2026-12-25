@@ -29,11 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.vortex.music.R
 import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ThemeMode
@@ -111,17 +113,34 @@ fun SettingsScreen(
                                 .background(Color(active?.colorHex ?: 0xFFA77BFFL)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = active?.name?.trim()?.firstOrNull()?.uppercase() ?: "V",
-                                color = Color(0xFF0E0818),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
+                            if (!active?.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = active?.avatarUrl,
+                                    contentDescription = active?.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text(
+                                    text = active?.name?.trim()?.firstOrNull()?.uppercase() ?: "V",
+                                    color = Color(0xFF0E0818),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text(active?.name ?: "Perfil", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("${state.profiles.size} perfil${if (state.profiles.size == 1) "" else "es"} guardado${if (state.profiles.size == 1) "" else "s"}", color = palette.ink3, fontSize = 12.sp)
+                            Text(active?.name ?: tr("Perfil", "Profile"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (isEn) {
+                                    "${state.profiles.size} saved profile${if (state.profiles.size == 1) "" else "s"}"
+                                } else {
+                                    "${state.profiles.size} perfil${if (state.profiles.size == 1) "" else "es"} guardado${if (state.profiles.size == 1) "" else "s"}"
+                                },
+                                color = palette.ink3,
+                                fontSize = 12.sp,
+                            )
                         }
                     }
                     Box(
@@ -188,6 +207,7 @@ fun SettingsScreen(
                     VortexThemeId.entries.filter { it.isPurple }.forEach { tid ->
                         ThemeChip(
                             themeId = tid,
+                            language = cfg.language,
                             selected = cfg.themeId == tid,
                             mode = cfg.themeMode,
                             palette = palette,
@@ -206,6 +226,7 @@ fun SettingsScreen(
                     VortexThemeId.entries.filterNot { it.isPurple }.forEach { tid ->
                         ThemeChip(
                             themeId = tid,
+                            language = cfg.language,
                             selected = cfg.themeId == tid,
                             mode = cfg.themeMode,
                             palette = palette,
@@ -257,7 +278,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(artist, color = palette.ink, fontSize = 13.sp)
-                            Text("$count repr.", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (isEn) "$count plays" else "$count repr.", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -302,7 +323,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Vortex Mobile 1.0.8", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Vortex Mobile 1.0.9", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text(tr("Creado por sasukelol21", "Created by sasukelol21"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -366,6 +387,7 @@ private fun ModePill(
 @Composable
 private fun ThemeChip(
     themeId: VortexThemeId,
+    language: AppLanguage,
     selected: Boolean,
     mode: ThemeMode,
     palette: VortexPalette,
@@ -393,7 +415,7 @@ private fun ThemeChip(
         )
         Spacer(Modifier.width(7.dp))
         Text(
-            themeId.displayName,
+            themeId.label(language),
             color = if (selected) palette.ink else palette.ink2,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

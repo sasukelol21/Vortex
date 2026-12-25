@@ -35,11 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.vortex.music.R
 import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.TrackItem
@@ -100,8 +102,38 @@ fun HomeScreen(
                         )
                     }
                 }
-                IconButton(onClick = { controller.loadDiscoverIfNeeded(force = true) }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar", tint = palette.ink2)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(onClick = { controller.loadDiscoverIfNeeded(force = true) }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = tr("Actualizar", "Refresh"), tint = palette.ink2)
+                    }
+                    val activeProf = state.activeProfile
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(activeProf?.colorHex ?: 0xFFA77BFFL))
+                            .clickable { controller.openProfileGate() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!activeProf?.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = activeProf?.avatarUrl,
+                                contentDescription = activeProf?.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = activeProf?.name?.trim()?.firstOrNull()?.uppercase() ?: "V",
+                                color = Color(0xFF0E0818),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -250,7 +282,10 @@ fun HomeScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Toca aquí para buscar tus canciones y artistas favoritos",
+                        tr(
+                            "Toca aquí para buscar tus canciones y artistas favoritos",
+                            "Tap here to search your favorite songs and artists",
+                        ),
                         color = palette.ink2,
                         fontSize = 14.sp,
                     )

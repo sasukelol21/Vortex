@@ -7,6 +7,7 @@ import java.util.zip.Inflater
 @Serializable
 enum class TrackSource {
     YouTube,
+    SoundCloud,
     Local,
 }
 
@@ -48,6 +49,7 @@ data class SearchEntity(
 data class SearchBundle(
     val topEntity: SearchEntity? = null,
     val songs: List<TrackItem> = emptyList(),
+    val soundCloudSongs: List<TrackItem> = emptyList(),
     val artists: List<SearchEntity> = emptyList(),
     val albums: List<SearchEntity> = emptyList(),
     val playlists: List<SearchEntity> = emptyList(),
@@ -105,19 +107,21 @@ enum class AppLanguage {
 }
 
 @Serializable
-enum class VortexThemeId(val displayName: String, val isPurple: Boolean) {
-    Violet("Violeta", true),
-    Velvet("Terciopelo", true),
-    Lavender("Lavanda", true),
-    Orchid("Orquídea", true),
-    Plum("Ciruela", true),
-    Nebula("Nebulosa", true),
-    Lilac("Lila", true),
-    Amethyst("Amatista", true),
-    Obsidian("Obsidiana", true),
-    Slate("Pizarra", false),
-    Emerald("Esmeralda", false),
-    Crimson("Carmesí", false),
+enum class VortexThemeId(val displayName: String, val enName: String, val isPurple: Boolean) {
+    Violet("Violeta", "Violet", true),
+    Velvet("Terciopelo", "Velvet", true),
+    Lavender("Lavanda", "Lavender", true),
+    Orchid("Orquídea", "Orchid", true),
+    Plum("Ciruela", "Plum", true),
+    Nebula("Nebulosa", "Nebula", true),
+    Lilac("Lila", "Lilac", true),
+    Amethyst("Amatista", "Amethyst", true),
+    Obsidian("Obsidiana", "Obsidian", true),
+    Slate("Pizarra", "Slate", false),
+    Emerald("Esmeralda", "Emerald", false),
+    Crimson("Carmesí", "Crimson", false);
+
+    fun label(lang: AppLanguage): String = if (lang == AppLanguage.En) enName else displayName
 }
 
 @Serializable
@@ -148,6 +152,8 @@ data class UserProfile(
     val id: String,
     val name: String,
     val colorHex: Long = 0xFFA77BFF,
+    val avatarUrl: String? = null,
+    val avatarArtist: String? = null,
 )
 
 @Serializable
@@ -169,18 +175,21 @@ data class PersistedState(
 
 data class EqPresetDef(
     val name: String,
+    val enName: String,
     val bandsDb: List<Float>, // 5 normalized bands: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz (-12..+12 dB)
-)
+) {
+    fun label(lang: AppLanguage): String = if (lang == AppLanguage.En) enName else name
+}
 
 val MOBILE_EQ_PRESETS = listOf(
-    EqPresetDef("Plano", listOf(0f, 0f, 0f, 0f, 0f)),
-    EqPresetDef("Graves+", listOf(6f, 3.5f, 0f, -0.5f, 1f)),
-    EqPresetDef("Voces", listOf(-2.5f, 1f, 4f, 3f, 0.5f)),
-    EqPresetDef("Electrónica", listOf(5f, 2f, -1f, 2.5f, 4.5f)),
-    EqPresetDef("Rock", listOf(4f, 1.5f, -1f, 2.5f, 4f)),
-    EqPresetDef("Hip-hop", listOf(6.5f, 3f, -1f, 1.5f, 2.5f)),
-    EqPresetDef("Acústica", listOf(2f, 1f, 1.5f, 2.5f, 3f)),
-    EqPresetDef("Noche", listOf(-3f, 0.5f, 2f, 1f, -2.5f)),
+    EqPresetDef("Plano", "Flat", listOf(0f, 0f, 0f, 0f, 0f)),
+    EqPresetDef("Graves+", "Bass+", listOf(6f, 3.5f, 0f, -0.5f, 1f)),
+    EqPresetDef("Voces", "Vocals", listOf(-2.5f, 1f, 4f, 3f, 0.5f)),
+    EqPresetDef("Electrónica", "Electronic", listOf(5f, 2f, -1f, 2.5f, 4.5f)),
+    EqPresetDef("Rock", "Rock", listOf(4f, 1.5f, -1f, 2.5f, 4f)),
+    EqPresetDef("Hip-hop", "Hip-hop", listOf(6.5f, 3f, -1f, 1.5f, 2.5f)),
+    EqPresetDef("Acústica", "Acoustic", listOf(2f, 1f, 1.5f, 2.5f, 3f)),
+    EqPresetDef("Noche", "Late Night", listOf(-3f, 0.5f, 2f, 1f, -2.5f)),
 )
 
 /**
@@ -305,15 +314,22 @@ object ShareLinkCodec {
         out.write(1 shl 4) // version 1, uncompressed
         writeVarInt(out, 1) // 1 track
 
+        val scNum = if (track.source == TrackSource.SoundCloud) {
+            track.id.removePrefix("sc:").toIntOrNull()?.takeIf { it > 0 }
+        } else null
         val packed = if (track.source == TrackSource.YouTube) packYouTubeId(track.id) else null
-        val kind = if (packed != null) 1 else 0
+        val kind = when {
+            packed != null -> 1
+            scNum != null -> 2
+            else -> 0
+        }
         val names = "${track.artist.trim()}\t${track.title.trim()}".toByteArray(Charsets.UTF_8)
         val durSec = (track.durationMs / 1000L).toInt().coerceIn(0, 86400)
 
         var tag = kind or 4 // TAG_NAMES
         if (durSec > 0) tag = tag or 8 // TAG_DURATION
         out.write(tag)
-        if (packed != null) out.write(packed)
+        if (packed != null) out.write(packed) else if (scNum != null) writeVarInt(out, scNum)
         writeVarInt(out, names.size)
         out.write(names)
         if (durSec > 0) writeVarInt(out, durSec)
@@ -368,18 +384,18 @@ object ShareLinkCodec {
             val hasNames = (tag and 4) != 0
             val hasDur = (tag and 8) != 0
 
-            val ytId = when (kind) {
+            var ytId: String? = null
+            var scId: String? = null
+            when (kind) {
                 1 -> {
                     if (pos[0] + 8 > payload.size) return tracks
-                    val id = unpackYouTubeId(payload, pos[0])
+                    ytId = unpackYouTubeId(payload, pos[0])
                     pos[0] += 8
-                    id
                 }
                 2 -> {
-                    readVarInt(payload, pos) // soundcloud numeric id (skip)
-                    null
+                    val num = readVarInt(payload, pos)
+                    if (num != null && num > 0) scId = "sc:$num"
                 }
-                else -> null
             }
 
             var artist = "Artista"
@@ -407,6 +423,16 @@ object ShareLinkCodec {
                         durationMs = durSec * 1000L,
                         source = TrackSource.YouTube,
                         coverUrl = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
+                    )
+                )
+            } else if (scId != null) {
+                tracks.add(
+                    TrackItem(
+                        id = scId,
+                        title = title,
+                        artist = artist,
+                        durationMs = durSec * 1000L,
+                        source = TrackSource.SoundCloud,
                     )
                 )
             }

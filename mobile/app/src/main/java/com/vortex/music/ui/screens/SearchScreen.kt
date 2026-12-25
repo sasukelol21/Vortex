@@ -69,7 +69,7 @@ fun SearchScreen(
     onOpenAlbum: (String, String, String?) -> Unit,
     bottomInsetPadding: Dp,
 ) {
-    var filterTab by remember { mutableIntStateOf(0) } // 0=Todo, 1=Canciones, 2=Artistas, 3=Álbumes
+    var filterTab by remember { mutableIntStateOf(0) } // 0=Todo, 1=Canciones, 2=SoundCloud, 3=Artistas, 4=Álbumes
     val isEn = state.settings.language == AppLanguage.En
     fun tr(es: String, en: String) = if (isEn) en else es
 
@@ -118,20 +118,23 @@ fun SearchScreen(
             }
         }
 
-        // Filter chips when query active
+        // Filter chips when query active (scrollable so SoundCloud fits cleanly!)
         if (state.searchQuery.trim().length >= 2) {
-            Row(
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                    .padding(vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(
+                val tabs = listOf(
                     tr("Todo", "All"),
                     tr("Canciones", "Songs"),
+                    "SoundCloud",
                     tr("Artistas", "Artists"),
                     tr("Álbumes", "Albums"),
-                ).forEachIndexed { idx, label ->
+                )
+                itemsIndexed(tabs) { idx, label ->
                     val sel = filterTab == idx
                     Box(
                         modifier = Modifier
@@ -195,7 +198,10 @@ fun SearchScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "Busca en YouTube Music o pega un enlace de canción / vortex://share",
+                                tr(
+                                    "Busca en YouTube Music, SoundCloud o pega un enlace de Spotify / vortex://share",
+                                    "Search YouTube Music, SoundCloud, or paste a Spotify / vortex://share link",
+                                ),
                                 color = palette.ink3,
                                 fontSize = 13.5.sp,
                             )
@@ -211,6 +217,7 @@ fun SearchScreen(
                     item {
                         EntityHeroCard(
                             entity = top,
+                            topLabel = tr("Mejor resultado", "Top result"),
                             palette = palette,
                             onClick = {
                                 if (top.kind == SearchEntityKind.Artist) {
@@ -223,11 +230,46 @@ fun SearchScreen(
                     }
                 }
 
+                // SoundCloud dedicated filter tab
+                if (filterTab == 2) {
+                    if (bundle.soundCloudSongs.isEmpty() && !state.searching) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    tr("No se encontraron pistas en SoundCloud", "No SoundCloud tracks found"),
+                                    color = palette.ink3,
+                                    fontSize = 13.5.sp,
+                                )
+                            }
+                        }
+                    } else if (bundle.soundCloudSongs.isNotEmpty()) {
+                        item {
+                            Text(
+                                "SoundCloud",
+                                color = palette.ink,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                            )
+                        }
+                        itemsIndexed(bundle.soundCloudSongs) { idx, song ->
+                            TrackRowItem(
+                                track = song,
+                                palette = palette,
+                                isCurrent = state.currentTrack?.id == song.id,
+                                onClick = { controller.playFromList(bundle.soundCloudSongs, idx) },
+                                onMoreClick = { onTrackMenu(song) },
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                    }
+                }
+
                 // Artists horizontal shelf
-                if ((filterTab == 0 || filterTab == 2) && bundle.artists.isNotEmpty()) {
+                if ((filterTab == 0 || filterTab == 3) && bundle.artists.isNotEmpty()) {
                     item {
                         Text(
-                            "Artistas",
+                            tr("Artistas", "Artists"),
                             color = palette.ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -266,10 +308,10 @@ fun SearchScreen(
                 }
 
                 // Albums horizontal shelf
-                if ((filterTab == 0 || filterTab == 3) && bundle.albums.isNotEmpty()) {
+                if ((filterTab == 0 || filterTab == 4) && bundle.albums.isNotEmpty()) {
                     item {
                         Text(
-                            "Álbumes",
+                            tr("Álbumes", "Albums"),
                             color = palette.ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -312,7 +354,7 @@ fun SearchScreen(
                 if ((filterTab == 0 || filterTab == 1) && bundle.songs.isNotEmpty()) {
                     item {
                         Text(
-                            "Canciones",
+                            tr("Canciones", "Songs"),
                             color = palette.ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -338,6 +380,7 @@ fun SearchScreen(
 @Composable
 private fun EntityHeroCard(
     entity: SearchEntity,
+    topLabel: String,
     palette: VortexPalette,
     onClick: () -> Unit,
 ) {
@@ -356,7 +399,7 @@ private fun EntityHeroCard(
         CoverArt(url = entity.coverUrl, palette = palette, size = 64.dp, radius = radius)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("Mejor resultado", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(topLabel, color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text(
                 entity.title,
                 color = palette.ink,

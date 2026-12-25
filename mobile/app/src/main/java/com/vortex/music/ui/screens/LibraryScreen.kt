@@ -117,7 +117,7 @@ fun LibraryScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                state.importProgressText ?: "Importando…",
+                                state.importProgressText ?: tr("Importando…", "Importing…"),
                                 color = palette.accent,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -135,12 +135,12 @@ fun LibraryScreen(
                         showImportDialog = false
                     },
                 ) {
-                    Text("Importar", color = palette.accent, fontWeight = FontWeight.Bold)
+                    Text(tr("Importar", "Import"), color = palette.accent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cerrar", color = palette.ink3)
+                    Text(tr("Cerrar", "Close"), color = palette.ink3)
                 }
             },
         )
@@ -155,12 +155,12 @@ fun LibraryScreen(
             },
             containerColor = palette.popover,
             titleContentColor = palette.ink,
-            title = { Text("Nueva playlist", fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Nueva playlist", "New playlist"), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    placeholder = { Text("Nombre de la playlist…") },
+                    placeholder = { Text(tr("Nombre de la playlist…", "Playlist name…")) },
                     singleLine = true,
                 )
             },
@@ -170,7 +170,7 @@ fun LibraryScreen(
                     showCreateLocal = false
                     onDismissCreateDialogExternal()
                 }) {
-                    Text("Crear", color = palette.accent, fontWeight = FontWeight.Bold)
+                    Text(tr("Crear", "Create"), color = palette.accent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -178,7 +178,7 @@ fun LibraryScreen(
                     showCreateLocal = false
                     onDismissCreateDialogExternal()
                 }) {
-                    Text("Cancelar", color = palette.ink3)
+                    Text(tr("Cancelar", "Cancel"), color = palette.ink3)
                 }
             },
         )
@@ -272,7 +272,7 @@ fun LibraryScreen(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = state.importProgressText ?: "Importando playlist…",
+                    text = state.importProgressText ?: tr("Importando playlist…", "Importing playlist…"),
                     color = palette.ink,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -323,7 +323,7 @@ fun LibraryScreen(
                         item {
                             EmptyLibraryCard(
                                 icon = Icons.Rounded.Favorite,
-                                text = "Tus canciones con Me gusta aparecerán aquí",
+                                text = tr("Tus canciones con Me gusta aparecerán aquí", "Your liked songs will appear here"),
                                 palette = palette,
                             )
                         }
@@ -346,7 +346,7 @@ fun LibraryScreen(
                         item {
                             EmptyLibraryCard(
                                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                text = "Crea tu primera playlist tocando «+ Playlist» arriba",
+                                text = tr("Crea tu primera playlist tocando «+ Playlist» arriba", "Create your first playlist by tapping \"+ Playlist\" above"),
                                 palette = palette,
                             )
                         }
@@ -372,7 +372,7 @@ fun LibraryScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${pl.tracks.size} canciones", color = palette.ink3, fontSize = 12.sp)
+                                    Text(if (isEn) "${pl.tracks.size} songs" else "${pl.tracks.size} canciones", color = palette.ink3, fontSize = 12.sp)
                                 }
                                 IconButton(onClick = {
                                     if (pl.tracks.isNotEmpty()) controller.playFromList(pl.tracks, 0)
@@ -402,10 +402,13 @@ fun LibraryScreen(
                             ) {
                                 Icon(Icons.Rounded.Folder, null, tint = palette.accent, modifier = Modifier.size(34.dp))
                                 Spacer(Modifier.height(10.dp))
-                                Text("Música del teléfono", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(tr("Música del teléfono", "On-device music"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Toca aquí para conceder permiso de audio y cargar tus MP3 / FLAC / M4A locales.",
+                                    tr(
+                                        "Toca aquí para conceder permiso de audio y cargar tus MP3 / FLAC / M4A locales.",
+                                        "Tap here to grant audio permission and scan your local MP3 / FLAC / M4A files.",
+                                    ),
                                     color = palette.ink3,
                                     fontSize = 12.5.sp,
                                 )
@@ -440,6 +443,8 @@ private fun PlaylistDetailView(
     onTrackMenu: (TrackItem) -> Unit,
     bottomInsetPadding: Dp,
 ) {
+    val isEn = state.settings.language == AppLanguage.En
+    fun tr(es: String, en: String) = if (isEn) en else es
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomInsetPadding),
@@ -453,10 +458,10 @@ private fun PlaylistDetailView(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver", tint = palette.ink)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Volver", "Back"), tint = palette.ink)
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar", tint = palette.ink3)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = tr("Eliminar", "Delete"), tint = palette.ink3)
                 }
             }
             Column(
@@ -473,7 +478,7 @@ private fun PlaylistDetailView(
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(playlist.title, color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${playlist.tracks.size} canciones", color = palette.ink3, fontSize = 13.sp)
+                Text(if (isEn) "${playlist.tracks.size} songs" else "${playlist.tracks.size} canciones", color = palette.ink3, fontSize = 13.sp)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -488,7 +493,7 @@ private fun PlaylistDetailView(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reproducir", color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                     Row(
                         modifier = Modifier
@@ -502,7 +507,7 @@ private fun PlaylistDetailView(
                     ) {
                         Icon(Icons.Rounded.Shuffle, null, tint = palette.ink)
                         Spacer(Modifier.width(6.dp))
-                        Text("Aleatorio", color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))

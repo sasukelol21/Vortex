@@ -18,7 +18,7 @@
 Installers are available under [Releases](https://github.com/sasukelol21/Vortex/releases):
 
 - **Windows (64-bit):** `Vortex-Setup-1.0.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.0.8.apk`
+- **Android (8.0+):** `Vortex-Mobile-1.0.9.apk`
 
 ## Screenshots
 
@@ -57,8 +57,8 @@ Written in 100% pure Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) with it
 Written from scratch in Kotlin, Jetpack Compose, and AndroidX Media3 (`ExoPlayer`).
 
 - Background playback with lock screen, notification, and Bluetooth controls (swiping the app away from recents stops playback cleanly).
-- Independent profiles on startup (per-profile playlists, likes, history, stats, and theme).
-- Song, artist, and album search alongside local device music scanning (`MediaStore`).
+- Independent profiles on startup with artist avatar picker (per-profile playlists, likes, history, stats, and theme).
+- Song, artist, and album search across YouTube Music, SoundCloud, and local device music (`MediaStore`).
 - Import playlists, albums, and tracks from Spotify (also via *Share → Vortex* inside the Spotify app) and YouTube.
 - Synced lyrics with tap-to-seek, native 5-band equalizer, speed/pitch controls, and sleep timer.
 - `vortex://share` links compatible with the Windows app.

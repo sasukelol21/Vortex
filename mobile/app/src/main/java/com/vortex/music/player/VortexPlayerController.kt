@@ -5,12 +5,14 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.vortex.music.data.InnertubeClient
 import com.vortex.music.data.LocalMusicScanner
+import com.vortex.music.data.SoundCloudClient
 import com.vortex.music.data.SpotifyImporter
 import com.vortex.music.data.VortexStore
 import com.vortex.music.model.AlbumPage
@@ -24,6 +26,8 @@ import com.vortex.music.model.Playlist
 import com.vortex.music.model.ProfileIndex
 import com.vortex.music.model.RepeatMode
 import com.vortex.music.model.SearchBundle
+import com.vortex.music.model.SearchEntity
+import com.vortex.music.model.SearchEntityKind
 import com.vortex.music.model.ShareLinkCodec
 import com.vortex.music.model.StatsData
 import com.vortex.music.model.ThemeMode
@@ -37,7 +41,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +106,7 @@ class VortexPlayerController(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
     private val store = VortexStore(appContext)
     private val api = InnertubeClient()
+    private val sc = SoundCloudClient()
     private val importer = SpotifyImporter(api)
 
     private val _state = MutableStateFlow(VortexUiState())
@@ -179,17 +186,17 @@ class VortexPlayerController(private val appContext: Context) {
                     _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                     consecutiveErrors += 1
                     if (consecutiveErrors <= 2 && _state.value.queue.size > 1) {
-                        showToast("No se pudo reproducir — saltando a la siguiente…")
+                        showToast(VortexI18n.t("No se pudo reproducir — saltando a la siguiente…", "Could not play — skipping to next…"))
                         nextTrack()
                     } else {
                         consecutiveErrors = 0
-                        showToast("Sin conexión o pista no disponible")
+                        showToast(VortexI18n.t("Sin conexión o pista no disponible", "Offline or track unavailable"))
                     }
                 }
             })
             controller = ctrl
         } catch (_: Throwable) {
-            showToast("Iniciando motor de audio…")
+            showToast(VortexI18n.t("Iniciando motor de audio…", "Starting audio engine…"))
         }
     }
 
@@ -211,7 +218,7 @@ class VortexPlayerController(private val appContext: Context) {
                     if (rem == 0L) {
                         sleepDeadlineMs = null
                         ctrl?.pause()
-                        showToast("Temporizador finalizado — música pausada")
+                        showToast(VortexI18n.t("Temporizador finalizado — música pausada", "Sleep timer ended — music paused"))
                         null
                     } else rem
                 }
@@ -301,11 +308,16 @@ class VortexPlayerController(private val appContext: Context) {
             persistIndexAsync()
             VortexPlaybackService.applySpeedPitch(loaded.settings.speed, loaded.settings.pitch)
             VortexPlaybackService.applyEqualizer(loaded.settings.eqEnabled, loaded.settings.eqBands)
-            showToast("Perfil activo: ${target.name}")
+            showToast(VortexI18n.t("Perfil activo: ${target.name}", "Active profile: ${target.name}"))
         }
     }
 
-    fun createProfile(name: String, colorHex: Long) {
+    fun createProfile(
+        name: String,
+        colorHex: Long,
+        avatarUrl: String? = null,
+        avatarArtist: String? = null,
+    ) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         val wasEmpty = _state.value.profiles.isEmpty()
@@ -313,6 +325,8 @@ class VortexPlayerController(private val appContext: Context) {
             id = UUID.randomUUID().toString(),
             name = clean,
             colorHex = colorHex,
+            avatarUrl = avatarUrl,
+            avatarArtist = avatarArtist,
         )
         _state.update { it.copy(profiles = it.profiles + newProfile) }
         persistIndexAsync()
@@ -323,6 +337,51 @@ class VortexPlayerController(private val appContext: Context) {
             }
             selectProfile(newProfile.id)
         }
+    }
+
+    fun updateProfile(
+        profileId: String,
+        name: String,
+        colorHex: Long,
+        avatarUrl: String?,
+        avatarArtist: String?,
+    ) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        _state.update { s ->
+            s.copy(
+                profiles = s.profiles.map { p ->
+                    if (p.id == profileId) {
+                        p.copy(
+                            name = clean,
+                            colorHex = colorHex,
+                            avatarUrl = avatarUrl,
+                            avatarArtist = avatarArtist,
+                        )
+                    } else p
+                }
+            )
+        }
+        persistIndexAsync()
+        showToast(VortexI18n.t("Perfil actualizado", "Profile updated"))
+    }
+
+    suspend fun searchArtistsForAvatar(query: String): List<SearchEntity> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        val bundle = api.search(q)
+        val out = mutableListOf<SearchEntity>()
+        val seen = mutableSetOf<String>()
+        bundle.topEntity?.takeIf { it.kind == SearchEntityKind.Artist && !it.coverUrl.isNullOrBlank() }?.let {
+            if (seen.add(it.title.lowercase())) out.add(it)
+        }
+        for (art in bundle.artists) {
+            if (!art.coverUrl.isNullOrBlank() && seen.add(art.title.lowercase())) {
+                out.add(art)
+                if (out.size >= 6) break
+            }
+        }
+        return out
     }
 
     fun deleteProfile(profileId: String) {
@@ -342,7 +401,7 @@ class VortexPlayerController(private val appContext: Context) {
         }
         persistIndexAsync()
         scope.launch { store.deleteProfileFile(profileId) }
-        showToast("Perfil eliminado")
+        showToast(VortexI18n.t("Perfil eliminado", "Profile deleted"))
     }
 
     fun openProfileGate() {
@@ -409,7 +468,7 @@ class VortexPlayerController(private val appContext: Context) {
         val nextList = s.queue.toMutableList()
         nextList.add((s.queueIndex + 1).coerceAtMost(nextList.size), track)
         _state.update { it.copy(queue = nextList) }
-        showToast("«${track.title}» sonará a continuación")
+        showToast(VortexI18n.t("«${track.title}» sonará a continuación", "\"${track.title}\" will play next"))
     }
 
     fun enqueue(track: TrackItem) {
@@ -419,7 +478,7 @@ class VortexPlayerController(private val appContext: Context) {
             return
         }
         _state.update { it.copy(queue = it.queue + track) }
-        showToast("«${track.title}» añadida a la cola")
+        showToast(VortexI18n.t("«${track.title}» añadida a la cola", "\"${track.title}\" added to queue"))
     }
 
     fun removeFromQueue(index: Int) {
@@ -477,25 +536,60 @@ class VortexPlayerController(private val appContext: Context) {
             val ctrl = controller
             if (ctrl == null) {
                 _state.update { it.copy(isLoadingTrack = false) }
-                showToast("No se pudo conectar al servicio de audio")
+                showToast(VortexI18n.t("No se pudo conectar al servicio de audio", "Could not connect to audio service"))
                 return@launch
             }
 
             val mediaUri: Uri?
+            var mimeType: String? = null
             var resolvedDur: Long? = null
 
-            if (track.source == TrackSource.Local && !track.localUri.isNullOrBlank()) {
-                mediaUri = Uri.parse(track.localUri)
-            } else {
-                val stream = api.resolveAudioStream(track.id)
-                if (stream == null) {
-                    _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
-                    showToast("No se encontró flujo de audio para «${track.title}»")
-                    return@launch
+            when {
+                track.source == TrackSource.Local && !track.localUri.isNullOrBlank() -> {
+                    mediaUri = Uri.parse(track.localUri)
                 }
-                VortexPlaybackService.currentUserAgent = stream.userAgent
-                mediaUri = Uri.parse(stream.url)
-                resolvedDur = stream.durationMs
+                track.source == TrackSource.SoundCloud -> {
+                    val scStream = sc.resolveAudioStream(track.id)
+                    if (scStream != null) {
+                        VortexPlaybackService.currentUserAgent = scStream.userAgent
+                        mediaUri = Uri.parse(scStream.url)
+                        if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
+                        resolvedDur = scStream.durationMs
+                    } else {
+                        // Automatic YouTube fallback if SoundCloud geo-blocks or restricts track
+                        val ytFallback = api.search("${track.artist} ${track.title}").songs.firstOrNull()
+                        val ytStream = ytFallback?.let { api.resolveAudioStream(it.id) }
+                        if (ytStream == null) {
+                            _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                            showToast(VortexI18n.t("No se encontró audio en SoundCloud para «${track.title}»", "No SoundCloud stream found for \"${track.title}\""))
+                            return@launch
+                        }
+                        VortexPlaybackService.currentUserAgent = ytStream.userAgent
+                        mediaUri = Uri.parse(ytStream.url)
+                        resolvedDur = ytStream.durationMs
+                    }
+                }
+                else -> {
+                    val stream = api.resolveAudioStream(track.id)
+                    if (stream != null) {
+                        VortexPlaybackService.currentUserAgent = stream.userAgent
+                        mediaUri = Uri.parse(stream.url)
+                        resolvedDur = stream.durationMs
+                    } else {
+                        // Automatic SoundCloud fallback if YouTube restricts track
+                        val scFallback = sc.searchTracks("${track.artist} ${track.title}", limit = 3).firstOrNull()
+                        val scStream = scFallback?.let { sc.resolveAudioStream(it.id) }
+                        if (scStream == null) {
+                            _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                            showToast(VortexI18n.t("No se encontró flujo de audio para «${track.title}»", "No audio stream found for \"${track.title}\""))
+                            return@launch
+                        }
+                        VortexPlaybackService.currentUserAgent = scStream.userAgent
+                        mediaUri = Uri.parse(scStream.url)
+                        if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
+                        resolvedDur = scStream.durationMs
+                    }
+                }
             }
 
             if (_state.value.currentTrack?.id != track.id) return@launch
@@ -512,6 +606,7 @@ class VortexPlayerController(private val appContext: Context) {
             val item = MediaItem.Builder()
                 .setMediaId(track.id)
                 .setUri(mediaUri)
+                .apply { mimeType?.let { setMimeType(it) } }
                 .setMediaMetadata(meta)
                 .build()
 
@@ -655,13 +750,13 @@ class VortexPlayerController(private val appContext: Context) {
         val pl = Playlist(id = UUID.randomUUID().toString(), title = clean)
         _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
         persistAsync()
-        showToast("Playlist «$clean» creada")
+        showToast(VortexI18n.t("Playlist «$clean» creada", "Playlist \"$clean\" created"))
     }
 
     fun deletePlaylist(playlistId: String) {
         _state.update { it.copy(playlists = it.playlists.filterNot { p -> p.id == playlistId }) }
         persistAsync()
-        showToast("Playlist eliminada")
+        showToast(VortexI18n.t("Playlist eliminada", "Playlist deleted"))
     }
 
     fun addTrackToPlaylist(playlistId: String, track: TrackItem) {
@@ -676,7 +771,7 @@ class VortexPlayerController(private val appContext: Context) {
             s.copy(playlists = updated)
         }
         persistAsync()
-        if (addedTitle.isNotEmpty()) showToast("Añadida a «$addedTitle»")
+        if (addedTitle.isNotEmpty()) showToast(VortexI18n.t("Añadida a «$addedTitle»", "Added to \"$addedTitle\""))
     }
 
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
@@ -696,6 +791,26 @@ class VortexPlayerController(private val appContext: Context) {
         val trimmed = q.trim()
         if (trimmed.startsWith("vortex://share") || trimmed.startsWith("nuvo://share")) {
             handleDeepLink(trimmed)
+            return
+        }
+        if (trimmed.contains("soundcloud.com", ignoreCase = true)) {
+            _state.update { it.copy(searchQuery = "") }
+            scope.launch {
+                val resolved = sc.resolveUrl(trimmed)
+                if (resolved != null && resolved.second.isNotEmpty()) {
+                    val (title, tracks) = resolved
+                    if (tracks.size == 1) {
+                        playFromList(tracks, 0)
+                    } else {
+                        val pl = Playlist(id = UUID.randomUUID().toString(), title = title, tracks = tracks)
+                        _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+                        persistAsync()
+                        showToast(VortexI18n.t("Playlist «$title» importada (${tracks.size} pistas)", "Playlist \"$title\" imported (${tracks.size} tracks)"))
+                    }
+                } else {
+                    showToast(VortexI18n.t("No se pudo abrir el enlace de SoundCloud", "Could not open SoundCloud link"))
+                }
+            }
             return
         }
         if (importer.looksLikeImportableUrl(trimmed)) {
@@ -738,14 +853,22 @@ class VortexPlayerController(private val appContext: Context) {
             }
             persistAsync()
 
-            val bundle = api.search(q)
+            val (bundle, scTracks) = coroutineScope {
+                val ytDeferred = async { api.search(q) }
+                val scDeferred = async { sc.searchTracks(q, limit = 15) }
+                ytDeferred.await() to scDeferred.await()
+            }
             val localMatches = _state.value.localTracks.filter {
                 it.title.contains(q, true) || it.artist.contains(q, true)
             }
+            val merged = (localMatches.take(4) + bundle.songs + scTracks.take(6)).distinctBy { t -> t.id }
             _state.update {
                 it.copy(
                     searching = false,
-                    searchBundle = bundle.copy(songs = (localMatches.take(4) + bundle.songs).distinctBy { t -> t.id }),
+                    searchBundle = bundle.copy(
+                        songs = merged,
+                        soundCloudSongs = scTracks,
+                    ),
                 )
             }
         }
@@ -784,14 +907,14 @@ class VortexPlayerController(private val appContext: Context) {
 
     fun importFromUrl(rawUrl: String) {
         if (_state.value.importing) {
-            showToast("Ya hay una importación en curso…")
+            showToast(VortexI18n.t("Ya hay una importación en curso…", "An import is already in progress…"))
             return
         }
         scope.launch {
-            _state.update { it.copy(importing = true, importProgressText = "Leyendo enlace…") }
+            _state.update { it.copy(importing = true, importProgressText = VortexI18n.t("Leyendo enlace…", "Reading link…")) }
             val result = importer.importUrl(rawUrl) { done, total, label ->
                 val text = if (total > 0) {
-                    "Importando «$label» ($done / $total)…"
+                    VortexI18n.t("Importando «$label» ($done / $total)…", "Importing \"$label\" ($done / $total)…")
                 } else {
                     label
                 }
@@ -801,7 +924,7 @@ class VortexPlayerController(private val appContext: Context) {
 
             result.onSuccess { imp ->
                 if (imp.isSingleTrack && imp.tracks.isNotEmpty()) {
-                    showToast("Reproduciendo «${imp.tracks.first().title}» desde Spotify")
+                    showToast(VortexI18n.t("Reproduciendo «${imp.tracks.first().title}» desde Spotify", "Playing \"${imp.tracks.first().title}\" from Spotify"))
                     playFromList(imp.tracks, 0)
                 } else {
                     val pl = Playlist(
@@ -811,10 +934,10 @@ class VortexPlayerController(private val appContext: Context) {
                     )
                     _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
                     persistAsync()
-                    showToast("Playlist «${imp.title}» importada (${imp.tracks.size} canciones)")
+                    showToast(VortexI18n.t("Playlist «${imp.title}» importada (${imp.tracks.size} canciones)", "Playlist \"${imp.title}\" imported (${imp.tracks.size} songs)"))
                 }
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo importar el enlace")
+                showToast(err.message ?: VortexI18n.t("No se pudo importar el enlace", "Could not import link"))
             }
         }
     }
@@ -822,7 +945,7 @@ class VortexPlayerController(private val appContext: Context) {
     fun handleDeepLink(rawUrl: String): Boolean {
         val decoded = ShareLinkCodec.decodeShareLink(rawUrl)
         if (!decoded.isNullOrEmpty()) {
-            showToast("Enlace compartido abierto (${decoded.size} pista${if (decoded.size == 1) "" else "s"})")
+            showToast(VortexI18n.t("Enlace compartido abierto (${decoded.size} pista${if (decoded.size == 1) "" else "s"})", "Shared link opened (${decoded.size} track${if (decoded.size == 1) "" else "s"})"))
             playFromList(decoded, 0)
             return true
         }
@@ -914,12 +1037,12 @@ class VortexPlayerController(private val appContext: Context) {
     fun setSleepTimerMinutes(minutes: Int?) {
         sleepDeadlineMs = minutes?.let { System.currentTimeMillis() + it * 60_000L }
         _state.update { it.copy(sleepRemainingSec = minutes?.times(60L)) }
-        showToast(if (minutes == null) "Temporizador cancelado" else "Temporizador: $minutes min")
+        showToast(if (minutes == null) VortexI18n.t("Temporizador cancelado", "Sleep timer off") else VortexI18n.t("Temporizador: $minutes min", "Sleep timer: $minutes min"))
     }
 
     fun clearCache() {
         api.clearCache()
-        showToast("Caché de audio y letras limpiada")
+        showToast(VortexI18n.t("Caché de audio y letras limpiada", "Audio & lyrics cache cleared"))
     }
 
     fun release() {
