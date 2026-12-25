@@ -99,4 +99,5 @@ Output APK: `mobile/app/build/outputs/apk/release/`.
 
 Created by **sasukelol21**.
 
-The desktop app uses the `nuvo-core` backend compiled from [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk and contributors) and is therefore distributed under **GNU AGPL-3.0-or-later** (see `LICENSE` and `NOTICE`). The Android app does not include any Nuvo code or binaries.
+- **Desktop (`desktop/`):** Uses the `nuvo-core` backend compiled from [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk and contributors), distributed under **GNU AGPL-3.0-or-later** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+- **Android (`mobile/`):** Written independently with no Nuvo code or binaries. Source-available — **All Rights Reserved** (see [mobile/LICENSE](mobile/LICENSE)): public for transparency and personal builds, no redistribution or commercial use without permission.

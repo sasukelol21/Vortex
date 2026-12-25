@@ -9,5 +9,6 @@ Copyright (C) 2026 Denys Ziuziuk and contributors, licensed under GNU AGPL-3.0-o
 
 Android (`mobile/`):
 Written independently in Kotlin, Jetpack Compose, and AndroidX Media3 with no Nuvo code or binaries.
+Licensed separately under All Rights Reserved (Source-Available) — see `mobile/LICENSE`.
 
 Vortex is an independent project by sasukelol21 and is not affiliated with or maintained by the authors of Nuvo.

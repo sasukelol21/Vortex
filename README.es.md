@@ -99,4 +99,5 @@ El APK se genera en `mobile/app/build/outputs/apk/release/`.
 
 Creado por **sasukelol21**.
 
-La versión de escritorio usa el motor `nuvo-core` compilado desde [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk y colaboradores), por lo que se distribuye bajo **GNU AGPL-3.0-or-later** (ver `LICENSE` y `NOTICE`). La versión de Android no utiliza código ni binarios de Nuvo.
+- **Escritorio (`desktop/`):** Usa el motor `nuvo-core` compilado desde [Nuvo v0.5.3 (`c03e44b`)](https://github.com/Ziuziuk-Denys/Nuvo/tree/c03e44b5c1e0ca145a71b4b612815122642d91ed) (Denys Ziuziuk y colaboradores), distribuido bajo **GNU AGPL-3.0-or-later** (ver [LICENSE](LICENSE) y [NOTICE](NOTICE)).
+- **Android (`mobile/`):** Escrito de forma independiente sin código ni binarios de Nuvo. Código visible con **todos los derechos reservados** (ver [mobile/LICENSE](mobile/LICENSE)): público para transparencia y uso personal, sin redistribución ni uso comercial sin permiso.
