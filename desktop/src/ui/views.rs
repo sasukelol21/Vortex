@@ -1930,8 +1930,8 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                                 column![
                                     cover_box(cover, 170.0, 12.0, p),
                                     Space::with_height(6),
-                                    text(album_name.clone()).size(14).color(p.ink),
-                                    text(format!("{artist} · {count}")).size(11).color(p.ink3),
+                                    txt(album_name.clone()).size(14).color(p.ink),
+                                    txt(format!("{artist} · {count}")).size(11).color(p.ink3),
                                 ]
                                 .spacing(2)
                                 .width(Length::Fill),
@@ -2057,7 +2057,7 @@ pub fn playlists_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 row![
                     button(
                         column![
-                            text(&pl.title).size(14),
+                            txt(&pl.title).size(14),
                             text(format!("{} canciones", pl.track_count)).size(11).color(p.ink3),
                         ]
                         .spacing(2),
@@ -2230,7 +2230,7 @@ pub fn stats_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 button(
                     row![
                         text(format!("{:>2}.", idx + 1)).size(13).color(p.ink3).width(26),
-                        text(name).size(14).color(p.ink).width(Length::Fill),
+                        txt(name).size(14).color(p.ink).width(Length::Fill),
                         text(meta).size(12).color(p.accent),
                     ]
                     .align_y(Alignment::Center),
@@ -3757,7 +3757,7 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
                                 row![
                                     cover_box(None, 32.0, 6.0, p),
                                     column![
-                                        text(&pl.title).size(13).color(p.ink),
+                                        txt(&pl.title).size(13).color(p.ink),
                                         text(format!("Playlist · {} pistas", pl.track_count))
                                             .size(11)
                                             .color(p.ink3),
@@ -3839,7 +3839,7 @@ pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
         right_col = right_col.push(Space::with_height(6)).push(
             button(
                 row![
-                    text(format!("Todos los resultados para «{q}»")).size(12).color(p.ink),
+                    txt(format!("Todos los resultados para «{q}»")).size(12).color(p.ink),
                     horizontal_space(),
                     icons::chevron_right(14.0, p.ink2),
                 ]
@@ -4569,7 +4569,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.0").size(24).color(p.ink),
+                    txt_bold("Vortex 1.2.1").size(24).color(p.ink),
                     txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),

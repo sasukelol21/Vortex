@@ -5239,7 +5239,7 @@ impl VortexApp {
                     Color { a: 0.18, ..p.ink },
                 ));
             }
-            toast_row = toast_row.push(text(toast).size(12.5).color(p.ink));
+            toast_row = toast_row.push(crate::ui::txt_med(toast).size(12.5).color(p.ink));
 
             let pill = AnimatedPop::new(
                 container(
