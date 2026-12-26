@@ -3990,13 +3990,17 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         );
     } else {
         for (i, line) in app.lyrics.iter().enumerate() {
-            let is_active = active_idx == Some(i);
-            let col = if is_active { p.ink } else { p.ink3 };
-            let sz = if is_active {
-                (26.0 * app.config.lyrics_scale).round() as u16
-            } else {
-                (19.0 * app.config.lyrics_scale).round() as u16
+            let dist = ((i as f32) - app.lyrics_scroll_pos).abs();
+            let focus = (1.0 - dist).clamp(0.0, 1.0);
+            let eased = focus * focus * (3.0 - 2.0 * focus);
+            let is_active = active_idx == Some(i) || eased > 0.55;
+            let col = Color {
+                r: p.ink3.r + (p.ink.r - p.ink3.r) * eased,
+                g: p.ink3.g + (p.ink.g - p.ink3.g) * eased,
+                b: p.ink3.b + (p.ink.b - p.ink3.b) * eased,
+                a: 0.48 + 0.52 * eased,
             };
+            let sz = ((19.0 + 7.5 * eased) * app.config.lyrics_scale).round() as u16;
             let el: Element<'_, Message> = if let Some(ts) = line.time_ms {
                 button(
                     if is_active {
@@ -4007,7 +4011,29 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     .size(sz)
                     .color(col),
                 )
-                .style(nav_button_style(p, is_active))
+                .style(move |_, status| {
+                    let hov = matches!(status, button::Status::Hovered);
+                    let bg_a = if eased > 0.04 {
+                        eased * 0.14
+                    } else if hov {
+                        0.08
+                    } else {
+                        0.0
+                    };
+                    button::Style {
+                        background: if bg_a > 0.005 {
+                            Some(Background::Color(Color { a: bg_a, ..p.accent }))
+                        } else {
+                            None
+                        },
+                        border: Border {
+                            radius: 12.0.into(),
+                            ..Default::default()
+                        },
+                        text_color: col,
+                        ..Default::default()
+                    }
+                })
                 .padding([5, 12])
                 .on_press(Message::Seek(ts as f32))
                 .into()
@@ -4173,31 +4199,36 @@ pub fn fullscreen_lyrics_overlay(app: &VortexApp, p: Palette) -> Element<'_, Mes
         .align_y(Alignment::Center)
         .into()
     } else if has_synced {
-        let cur = active_idx.unwrap_or(0);
-        let start = cur.saturating_sub(2);
-        let end = (start + 7).min(app.lyrics.len());
-        let mut col = column![].spacing(18).width(Length::Fill);
+        let pos = app.lyrics_scroll_pos.clamp(0.0, (app.lyrics.len().saturating_sub(1)) as f32);
+        let base = pos.floor() as usize;
+        let frac = pos - pos.floor();
+        let start = base.saturating_sub(2);
+        let end = (base + 6).min(app.lyrics.len());
+
+        // Smooth vertical glide offset so the entire lyric column slides gracefully upward between verses!
+        let glide_top = ((1.0 - frac) * 44.0).max(0.0);
+        let mut col = column![Space::with_height(glide_top)]
+            .spacing(16)
+            .width(Length::Fill);
 
         for i in start..end {
             let line = &app.lyrics[i];
-            let is_active = active_idx == Some(i);
-            let dist = cur.abs_diff(i);
-            let col_txt = if is_active {
-                Color::WHITE
-            } else if dist == 1 {
-                Color { a: 0.72, ..p.ink }
-            } else {
-                Color { a: 0.36, ..p.ink2 }
+            let dist = ((i as f32) - pos).abs();
+            let focus = (1.0 - dist).clamp(0.0, 1.0);
+            let eased = focus * focus * (3.0 - 2.0 * focus);
+            let near = (1.0 - (dist * 0.45)).clamp(0.0, 1.0);
+
+            let alpha = 0.28 + 0.72 * (eased * 0.75 + near * 0.25);
+            let col_txt = Color {
+                r: p.ink2.r + (1.0 - p.ink2.r) * eased,
+                g: p.ink2.g + (1.0 - p.ink2.g) * eased,
+                b: p.ink2.b + (1.0 - p.ink2.b) * eased,
+                a: alpha.clamp(0.24, 1.0),
             };
-            let base_sz = if is_active {
-                34.0
-            } else if dist == 1 {
-                23.0
-            } else {
-                19.0
-            };
+            let base_sz = 19.0 + 15.0 * eased + 3.0 * near;
             let sz = (base_sz * app.config.lyrics_scale).round() as u16;
-            let text_el = if is_active {
+            let pad_v = (4.0 + 7.0 * eased).round() as u16;
+            let text_el = if eased > 0.45 {
                 txt_bold(&line.text).size(sz).color(col_txt)
             } else {
                 txt_med(&line.text).size(sz).color(col_txt)
@@ -4205,25 +4236,23 @@ pub fn fullscreen_lyrics_overlay(app: &VortexApp, p: Palette) -> Element<'_, Mes
 
             let item: Element<'_, Message> = if let Some(ts) = line.time_ms {
                 button(text_el)
-                    .padding(if is_active { [10, 18] } else { [4, 18] })
+                    .padding([pad_v, 18])
                     .style(move |_, status| {
                         let hov = matches!(status, button::Status::Hovered);
+                        let bg_a = (eased * 0.17).max(if hov { 0.08 } else { 0.0 });
                         button::Style {
-                            background: if is_active {
-                                Some(Background::Color(Color { a: 0.16, ..p.accent }))
-                            } else if hov {
-                                Some(Background::Color(Color { a: 0.08, ..p.ink }))
+                            background: if bg_a > 0.005 {
+                                Some(Background::Color(Color { a: bg_a, ..p.accent }))
                             } else {
                                 None
                             },
                             border: Border {
                                 radius: 16.0.into(),
-                                color: if is_active {
-                                    Color { a: 0.35, ..p.accent }
-                                } else {
-                                    Color::TRANSPARENT
+                                color: Color {
+                                    a: eased * 0.38,
+                                    ..p.accent
                                 },
-                                width: if is_active { 1.0 } else { 0.0 },
+                                width: if eased > 0.08 { 1.0 } else { 0.0 },
                             },
                             text_color: col_txt,
                             ..Default::default()
@@ -4232,7 +4261,7 @@ pub fn fullscreen_lyrics_overlay(app: &VortexApp, p: Palette) -> Element<'_, Mes
                     .on_press(Message::Seek(ts as f32))
                     .into()
             } else {
-                container(text_el).padding([4, 18]).into()
+                container(text_el).padding([pad_v, 18]).into()
             };
             col = col.push(item);
         }
@@ -4241,6 +4270,7 @@ pub fn fullscreen_lyrics_overlay(app: &VortexApp, p: Palette) -> Element<'_, Mes
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Center)
+            .clip(true)
             .padding([16, 28])
             .into()
     } else {

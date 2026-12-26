@@ -559,6 +559,7 @@ pub struct VortexApp {
     pub aurora_tint: Color,
     pub bass_pulse: f32,
     pub lyrics_fullscreen: bool,
+    pub lyrics_scroll_pos: f32,
     cover_requested: HashSet<String>,
     search_debounce_ticks: u16,
     last_searched_query: String,
@@ -772,6 +773,7 @@ impl VortexApp {
             aurora_tint: Color::from_rgba(0.62, 0.48, 0.90, 0.0),
             bass_pulse: 0.0,
             lyrics_fullscreen: false,
+            lyrics_scroll_pos: 0.0,
             cover_requested: HashSet::new(),
             search_debounce_ticks: 0,
             last_searched_query: String::new(),
@@ -1270,6 +1272,15 @@ impl VortexApp {
         self.liked_ids.contains(id)
     }
 
+    pub fn active_lyric_index(&self) -> Option<usize> {
+        self.lyrics
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, l)| l.time_ms.is_some_and(|t| t <= self.position_ms + 220))
+            .map(|(i, _)| i)
+    }
+
     /// Unified pool of distinct songs for the Home "Algo nuevo" Discover fan & shelves
     pub fn discover_pool(&self) -> Vec<TrackItem> {
         let mut seen = HashSet::new();
@@ -1612,8 +1623,19 @@ impl VortexApp {
                 Task::none()
             }
             Message::NavBack => {
+                if self.lyrics_fullscreen {
+                    self.lyrics_fullscreen = false;
+                    return Task::none();
+                }
+                if self.settings_open {
+                    self.settings_open = false;
+                    return Task::none();
+                }
+                if self.palette_open {
+                    self.palette_open = false;
+                    return Task::none();
+                }
                 self.track_menu = None;
-                self.palette_open = false;
                 if self.nav_index > 0 {
                     self.nav_index -= 1;
                     let entry = self.nav_history[self.nav_index].clone();
@@ -1630,6 +1652,8 @@ impl VortexApp {
                 Task::none()
             }
             Message::NavForward => {
+                self.lyrics_fullscreen = false;
+                self.settings_open = false;
                 self.track_menu = None;
                 self.palette_open = false;
                 if self.nav_index + 1 < self.nav_history.len() {
@@ -4453,6 +4477,22 @@ impl VortexApp {
                     self.bass_pulse = 0.0;
                 }
 
+                // Smoothly glide active lyric highlight position for 60 FPS karaoke & lyrics view
+                if let Some(idx) = self.active_lyric_index() {
+                    let target = idx as f32;
+                    if self.config.reduced_motion || (target - self.lyrics_scroll_pos).abs() > 14.0 {
+                        self.lyrics_scroll_pos = target;
+                    } else {
+                        let k = 1.0 - (-9.5 * dt_s).exp();
+                        self.lyrics_scroll_pos += (target - self.lyrics_scroll_pos) * k;
+                        if (target - self.lyrics_scroll_pos).abs() < 0.002 {
+                            self.lyrics_scroll_pos = target;
+                        }
+                    }
+                } else {
+                    self.lyrics_scroll_pos = 0.0;
+                }
+
                 // Exact Nuvo 60 FPS motion suite (`motion.ts`: 240ms popovers, 260ms pages, sliding Lens pills!)
                 let rm = self.config.reduced_motion;
                 motion::advance_01(&mut self.screen_anim, 260.0, rm);
@@ -4809,9 +4849,15 @@ impl VortexApp {
             || (self.sound_width_anim - sound_w_target).abs() > 0.6;
         let eq_morphing = self.sound_open
             && (0..10).any(|i| (self.eq_display_gains[i] - self.config.eq_bands[i]).abs() > 0.02);
+        let lyrics_gliding = (self.lyrics_fullscreen || self.screen == Screen::Lyrics)
+            && self
+                .active_lyric_index()
+                .map(|i| (i as f32 - self.lyrics_scroll_pos).abs() > 0.004)
+                .unwrap_or(false);
 
         self.scroll_animating
             || self.screen_anim < 0.999
+            || lyrics_gliding
             || self.sound_open
             || (self.vol_open && (self.vol_anim < 0.999 || self.vol_closing || self.vol_close_grace_ms > 0))
             || self.palette_anim < 0.999
@@ -4857,13 +4903,17 @@ impl VortexApp {
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                 Some(Message::CursorMoved(position))
             }
-            // Mouse side buttons Back (Mouse4) & Forward (Mouse5) — exact Nuvo browser navigation!
-            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Back)) => {
-                Some(Message::NavBack)
-            }
-            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Forward)) => {
-                Some(Message::NavForward)
-            }
+            // Mouse side buttons Back (Mouse4) & Forward (Mouse5) — supports standard & driver-mapped buttons
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                iced::mouse::Button::Back
+                | iced::mouse::Button::Other(4)
+                | iced::mouse::Button::Other(8),
+            )) => Some(Message::NavBack),
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                iced::mouse::Button::Forward
+                | iced::mouse::Button::Other(5)
+                | iced::mouse::Button::Other(9),
+            )) => Some(Message::NavForward),
             _ => None,
         });
         let keys = keyboard::on_key_press(|key, modifiers| {
