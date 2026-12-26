@@ -4277,10 +4277,19 @@ impl VortexApp {
                         let ver = info.version.clone();
                         self.update_available = Some(info);
                         self.update_status_msg = None;
-                        self.toast = Some(match self.config.language {
-                            Language::En => format!("New version Vortex v{ver} available (Settings → Updates)"),
-                            Language::Es => format!("Nueva versión Vortex v{ver} disponible (Ajustes → Actualizaciones)"),
-                        });
+                        let already_notified =
+                            self.config.last_notified_update.as_deref() == Some(ver.as_str());
+                        if !already_notified {
+                            self.config.last_notified_update = Some(ver.clone());
+                            self.config.save();
+                            send_windows_update_notification(&ver, self.config.language);
+                        }
+                        if !already_notified || !silent {
+                            self.toast = Some(match self.config.language {
+                                Language::En => format!("New version Vortex v{ver} available (Settings → Updates)"),
+                                Language::Es => format!("Nueva versión Vortex v{ver} disponible (Ajustes → Actualizaciones)"),
+                            });
+                        }
                     }
                     Ok(None) => {
                         self.update_available = None;
@@ -5569,3 +5578,54 @@ fn apply_windows_rounded_corners() {
 
 #[cfg(not(windows))]
 fn apply_windows_rounded_corners() {}
+
+/// Show a single native Windows 10/11 system notification when a new Vortex release is found.
+#[cfg(windows)]
+fn send_windows_update_notification(version: &str, lang: Language) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let clean_ver: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+        .take(24)
+        .collect();
+    let (title, body) = match lang {
+        Language::En => (
+            format!("New Vortex update (v{clean_ver})"),
+            "Open Settings -> Updates to install the new version.".to_string(),
+        ),
+        Language::Es => (
+            format!("Nueva actualización de Vortex (v{clean_ver})"),
+            "Abre Ajustes -> Actualizaciones para instalar la nueva versión.".to_string(),
+        ),
+    };
+
+    std::thread::spawn(move || {
+        let script = format!(
+            r#"try {{
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1">{title}</text><text id="2">{body}</text></binding></visual></toast>')
+  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Vortex').Show($toast)
+}} catch {{
+  Add-Type -AssemblyName System.Windows.Forms
+  $n = New-Object System.Windows.Forms.NotifyIcon
+  $n.Icon = [System.Drawing.SystemIcons]::Information
+  $n.Visible = $true
+  $n.ShowBalloonTip(5000, '{title}', '{body}', [System.Windows.Forms.ToolTipIcon]::Info)
+  Start-Sleep -Seconds 6
+  $n.Dispose()
+}}"#
+        );
+        let _ = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    });
+}
+
+#[cfg(not(windows))]
+fn send_windows_update_notification(_version: &str, _lang: Language) {}

@@ -357,6 +357,8 @@ pub struct AppConfig {
     pub ask_profile_on_launch: bool,
     #[serde(default)]
     pub language: Language,
+    #[serde(default)]
+    pub last_notified_update: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -419,6 +421,7 @@ impl Default for AppConfig {
             active_profile_id: String::new(),
             ask_profile_on_launch: true,
             language: Language::Es,
+            last_notified_update: None,
         }
     }
 }
