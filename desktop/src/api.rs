@@ -2458,8 +2458,6 @@ impl CoreClient {
             "--ignore-config",
             "--no-playlist",
             "--no-warnings",
-            "--extractor-args",
-            "youtube:player_client=android_vr,tv_simply,web_safari,mweb",
             "-f",
             "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
             "-o",
@@ -2535,6 +2533,18 @@ impl CoreClient {
         }
         let clients = [
             YtClient {
+                name: "IOS",
+                id: "5",
+                version: "20.10.4",
+                ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                extra: json!({
+                    "osName": "iPhone",
+                    "osVersion": "18.3.2.22D82",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2"
+                }),
+            },
+            YtClient {
                 name: "ANDROID_VR",
                 id: "28",
                 version: "1.65.10",
@@ -2545,18 +2555,6 @@ impl CoreClient {
                     "deviceMake": "Oculus",
                     "deviceModel": "Quest 3",
                     "androidSdkVersion": 32
-                }),
-            },
-            YtClient {
-                name: "IOS",
-                id: "5",
-                version: "20.10.4",
-                ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                extra: json!({
-                    "osName": "iPhone",
-                    "osVersion": "18.3.2.22D82",
-                    "deviceMake": "Apple",
-                    "deviceModel": "iPhone16,2"
                 }),
             },
             YtClient {
