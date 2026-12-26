@@ -13,6 +13,8 @@ use crate::vortex_core::{fnv1a_64, rank_songs_native, VortexCore};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+static YT_VISITOR_CACHE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrackSource {
     Local,
@@ -991,6 +993,199 @@ impl CoreClient {
             }
         }
 
+        // Paginate beyond Spotify's 100-track embed preview using Spotify's Pathfinder v2 GraphQL API
+        // with the anonymous session accessToken (zero login, zero 429 rate-limit, up to 2,000 tracks!).
+        if (kind == "playlist" || kind == "album") && queries.len() >= 95 {
+            let token = root
+                .pointer("/props/pageProps/state/settings/session/accessToken")
+                .or_else(|| root.pointer("/props/pageProps/state/settings/accessToken"))
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .or_else(|| find_json_string_field(&root, "accessToken"));
+
+            if let Some(tok) = token {
+                let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36";
+                let mut got_extra = false;
+
+                if kind == "playlist" {
+                    let mut offset = queries.len();
+                    let hashes = [
+                        ("fetchPlaylistContents", "a65e12194ed5fc443a1cdebed5fabe33ca5b07b987185d63c72483867ad13cb4", false),
+                        ("fetchPlaylist", "7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422", true),
+                    ];
+                    let mut active_hash_idx = 0usize;
+
+                    while queries.len() < 2000 && active_hash_idx < hashes.len() {
+                        let (op_name, hash, include_watch) = hashes[active_hash_idx];
+                        let vars = if include_watch {
+                            json!({
+                                "uri": format!("spotify:playlist:{id}"),
+                                "offset": offset,
+                                "limit": 300,
+                                "enableWatchFeedEntrypoint": false
+                            })
+                        } else {
+                            json!({
+                                "uri": format!("spotify:playlist:{id}"),
+                                "offset": offset,
+                                "limit": 300
+                            })
+                        };
+                        let pf_body = json!({
+                            "operationName": op_name,
+                            "variables": vars,
+                            "extensions": {
+                                "persistedQuery": {
+                                    "version": 1,
+                                    "sha256Hash": hash
+                                }
+                            }
+                        });
+                        let resp_ok = self
+                            .http
+                            .post("https://api-partner.spotify.com/pathfinder/v2/query")
+                            .timeout(Duration::from_secs(9))
+                            .header("Authorization", format!("Bearer {tok}"))
+                            .header("app-platform", "WebPlayer")
+                            .header("User-Agent", ua)
+                            .json(&pf_body)
+                            .send()
+                            .await;
+                        let Ok(resp) = resp_ok else {
+                            active_hash_idx += 1;
+                            continue;
+                        };
+                        if !resp.status().is_success() {
+                            active_hash_idx += 1;
+                            continue;
+                        }
+                        let Ok(v) = resp.json::<Value>().await else {
+                            active_hash_idx += 1;
+                            continue;
+                        };
+                        let Some(content) = v.pointer("/data/playlistV2/content") else {
+                            active_hash_idx += 1;
+                            continue;
+                        };
+                        let total = content
+                            .get("totalCount")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0) as usize;
+                        let Some(items) = content.get("items").and_then(|x| x.as_array()) else {
+                            break;
+                        };
+                        if items.is_empty() {
+                            break;
+                        }
+                        for item in items {
+                            let Some(data) = item.pointer("/itemV2/data") else {
+                                continue;
+                            };
+                            let t = data.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+                            if t.is_empty() {
+                                continue;
+                            }
+                            let artists = data
+                                .pointer("/artists/items")
+                                .and_then(|a| a.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.pointer("/profile/name").and_then(|n| n.as_str()))
+                                        .take(2)
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                })
+                                .unwrap_or_default();
+                            let q = format!("{artists} {t}").trim().to_string();
+                            if !q.is_empty() {
+                                queries.push(q);
+                                got_extra = true;
+                            }
+                        }
+                        offset += items.len();
+                        if offset >= total || items.len() < 10 {
+                            break;
+                        }
+                    }
+                }
+
+                // Secondary fallback: official REST v1 pagination (works for albums or if Pathfinder rotates)
+                if !got_extra {
+                    let mut offset = queries.len();
+                    let mut next_url: Option<String> = Some(if kind == "playlist" {
+                        format!(
+                            "https://api.spotify.com/v1/playlists/{id}/tracks?offset={offset}&limit=100&fields=items(track(name,artists(name))),next,total"
+                        )
+                    } else {
+                        format!(
+                            "https://api.spotify.com/v1/albums/{id}/tracks?offset={offset}&limit=50"
+                        )
+                    });
+
+                    while let Some(url) = next_url.take() {
+                        if queries.len() >= 2000 {
+                            break;
+                        }
+                        let Ok(resp) = self
+                            .http
+                            .get(&url)
+                            .timeout(Duration::from_secs(8))
+                            .header("Authorization", format!("Bearer {tok}"))
+                            .header("Accept", "application/json")
+                            .send()
+                            .await
+                        else {
+                            break;
+                        };
+                        if !resp.status().is_success() {
+                            break;
+                        }
+                        let Ok(v) = resp.json::<Value>().await else {
+                            break;
+                        };
+                        let Some(items) = v.get("items").and_then(|x| x.as_array()) else {
+                            break;
+                        };
+                        if items.is_empty() {
+                            break;
+                        }
+                        for item in items {
+                            let tr_obj = if kind == "playlist" {
+                                match item.get("track") {
+                                    Some(t) if t.is_object() => t,
+                                    _ => continue,
+                                }
+                            } else {
+                                item
+                            };
+                            let t = tr_obj.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+                            let artists = tr_obj
+                                .get("artists")
+                                .and_then(|a| a.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                        .take(2)
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                })
+                                .unwrap_or_default();
+                            let q = format!("{artists} {t}").trim().to_string();
+                            if !q.is_empty() {
+                                queries.push(q);
+                            }
+                        }
+                        offset += items.len();
+                        next_url = v
+                            .get("next")
+                            .and_then(|x| x.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(String::from);
+                    }
+                }
+            }
+        }
+
         if queries.is_empty() {
             return Err("La playlist de Spotify está vacía o es privada.".into());
         }
@@ -1002,7 +1197,14 @@ impl CoreClient {
         if trimmed.is_empty() {
             return Ok(SearchBundle::default());
         }
-        let visitor = self.fetch_youtube_visitor_data().await;
+        // Use cached visitorData instantly (0 ms) and warm it in the background if missing
+        let visitor = self.cached_youtube_visitor_data();
+        if visitor.is_none() {
+            let bg = Self::new(self.conn.clone());
+            tokio::spawn(async move {
+                let _ = bg.fetch_youtube_visitor_data().await;
+            });
+        }
 
         const SONGS_PARAMS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
         const VIDEO_PARAMS: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
@@ -2077,6 +2279,10 @@ impl CoreClient {
                 .unwrap_or("")
                 .to_string();
             let snipped = tc.get("snipped").and_then(|x| x.as_bool()).unwrap_or(false);
+            // Reject 30-second Go+ preview snippets so fetch_audio automatically falls back to the full YouTube track!
+            if snipped {
+                continue;
+            }
             let Some(u) = tc.get("url").and_then(|x| x.as_str()) else {
                 continue;
             };
@@ -2089,8 +2295,7 @@ impl CoreClient {
             } else {
                 continue;
             };
-            let rank = if snipped { base_rank + 10 } else { base_rank };
-            candidates.push((rank, proto, mime, u.to_string()));
+            candidates.push((base_rank, proto, mime, u.to_string()));
         }
         candidates.sort_by_key(|c| c.0);
 
@@ -2221,8 +2426,14 @@ impl CoreClient {
             return Err("ID de YouTube inválido".into());
         }
 
-        // Check local disk cache first
-        for ext in ["m4a", "mp3", "ogg", "opus", "webm"] {
+        // Check local disk cache first (only accept webm/opus if ffmpeg is available so Symphonia never fails silently)
+        let has_ffmpeg = self.conn.find_tool("ffmpeg.exe").is_some();
+        let exts: &[&str] = if has_ffmpeg {
+            &["m4a", "mp3", "ogg", "opus", "webm"]
+        } else {
+            &["m4a", "mp3", "ogg"]
+        };
+        for ext in exts {
             let cached = self.conn.yt_cache_dir.join(format!("{safe_id}.{ext}"));
             if cached.is_file() && cached.metadata().map(|m| m.len() > 4096).unwrap_or(false) {
                 return Ok(crate::audio::AudioSource::File(cached));
@@ -2275,15 +2486,21 @@ impl CoreClient {
         ))
     }
 
-    async fn fetch_youtube_visitor_data(&self) -> Option<String> {
-        static CACHE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
-        let lock = CACHE.get_or_init(|| Mutex::new(None));
+    fn cached_youtube_visitor_data(&self) -> Option<String> {
+        let lock = YT_VISITOR_CACHE.get_or_init(|| Mutex::new(None));
         if let Ok(guard) = lock.lock() {
             if let Some((ref v, at)) = *guard {
                 if at.elapsed() < Duration::from_secs(5 * 3600) {
                     return Some(v.clone());
                 }
             }
+        }
+        None
+    }
+
+    async fn fetch_youtube_visitor_data(&self) -> Option<String> {
+        if let Some(v) = self.cached_youtube_visitor_data() {
+            return Some(v);
         }
         let resp = self
             .http
@@ -2298,6 +2515,7 @@ impl CoreClient {
         }
         let text = resp.text().await.ok()?;
         let found = extract_visitor_token(&text)?;
+        let lock = YT_VISITOR_CACHE.get_or_init(|| Mutex::new(None));
         if let Ok(mut guard) = lock.lock() {
             *guard = Some((found.clone(), Instant::now()));
         }
@@ -2306,6 +2524,7 @@ impl CoreClient {
 
     async fn fetch_youtube_innertube(&self, video_id: &str) -> Result<PathBuf, String> {
         let visitor = self.fetch_youtube_visitor_data().await;
+        let has_ffmpeg = self.conn.find_tool("ffmpeg.exe").is_some();
 
         struct YtClient {
             name: &'static str,
@@ -2326,6 +2545,18 @@ impl CoreClient {
                     "deviceMake": "Oculus",
                     "deviceModel": "Quest 3",
                     "androidSdkVersion": 32
+                }),
+            },
+            YtClient {
+                name: "IOS",
+                id: "5",
+                version: "20.10.4",
+                ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                extra: json!({
+                    "osName": "iPhone",
+                    "osVersion": "18.3.2.22D82",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2"
                 }),
             },
             YtClient {
@@ -2366,6 +2597,7 @@ impl CoreClient {
             let mut req = self
                 .http
                 .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .timeout(Duration::from_secs(7))
                 .header("User-Agent", c.ua)
                 .header("X-YouTube-Client-Name", c.id)
                 .header("X-YouTube-Client-Version", c.version)
@@ -2399,12 +2631,15 @@ impl CoreClient {
                 continue;
             };
 
-            // Prefer audio/mp4 (native symphonia AAC/M4A decode), fallback to any audio/*
+            // Prefer audio/mp4 (native symphonia AAC/M4A decode); only allow webm/opus when ffmpeg is available
             let mut candidates: Vec<(&str, &str, u64, Option<u64>)> = formats
                 .iter()
                 .filter_map(|f| {
                     let mime = f.get("mimeType")?.as_str()?;
                     if !mime.starts_with("audio/") {
+                        return None;
+                    }
+                    if !mime.starts_with("audio/mp4") && !has_ffmpeg {
                         return None;
                     }
                     let url = f.get("url")?.as_str()?;
@@ -2458,12 +2693,13 @@ impl CoreClient {
                     join_set.spawn(async move {
                         let resp = http
                             .get(&u)
+                            .timeout(Duration::from_secs(12))
                             .header("User-Agent", &user_agent)
                             .header("Range", format!("bytes={start}-{end}"))
                             .send()
                             .await
                             .map_err(|e| format!("{e}"))?;
-                        if !resp.status().is_success() {
+                        if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
                             return Err(format!("HTTP {}", resp.status().as_u16()));
                         }
                         let data = resp.bytes().await.map_err(|e| format!("{e}"))?;
@@ -2471,21 +2707,32 @@ impl CoreClient {
                     });
                 }
                 let mut chunks: Vec<(u64, Bytes)> = Vec::with_capacity(parts as usize);
+                let mut ranged_ok = true;
                 while let Some(res) = join_set.join_next().await {
-                    let pair = res.map_err(|e| format!("{e}"))??;
-                    chunks.push(pair);
+                    match res {
+                        Ok(Ok(pair)) => chunks.push(pair),
+                        _ => {
+                            ranged_ok = false;
+                            break;
+                        }
+                    }
                 }
-                chunks.sort_by_key(|(idx, _)| *idx);
-                let mut out = Vec::with_capacity(total as usize);
-                for (_, data) in chunks {
-                    out.extend_from_slice(&data);
+                if ranged_ok {
+                    chunks.sort_by_key(|(idx, _)| *idx);
+                    let mut out = Vec::with_capacity(total as usize);
+                    for (_, data) in chunks {
+                        out.extend_from_slice(&data);
+                    }
+                    if out.len() as u64 >= total / 2 {
+                        return Ok(out);
+                    }
                 }
-                return Ok(out);
             }
         }
         let resp = self
             .http
             .get(url)
+            .timeout(Duration::from_secs(15))
             .header("User-Agent", ua)
             .send()
             .await
@@ -2705,6 +2952,33 @@ fn parse_spotify_url(url: &str) -> Option<(&'static str, String)> {
         }
     }
     None
+}
+
+fn find_json_string_field(v: &Value, key: &str) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if let Some(s) = map.get(key).and_then(|x| x.as_str()) {
+                if !s.is_empty() {
+                    return Some(s.to_string());
+                }
+            }
+            for val in map.values() {
+                if let Some(found) = find_json_string_field(val, key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for val in arr {
+                if let Some(found) = find_json_string_field(val, key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn extract_next_data_json(html: &str) -> Option<String> {

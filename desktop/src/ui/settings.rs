@@ -213,7 +213,7 @@ pub fn import_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, M
             .spacing(8)
             .align_y(Alignment::Center);
 
-            let hint = txt("Nota: los enlaces públicos de Spotify tienen un límite de 100 canciones impuesto por Spotify. Para playlists más grandes (hasta 2.000 canciones), usa la pestaña «Archivo» con un .csv de Exportify.")
+            let hint = txt("Importa playlists públicas de Spotify (incluso de más de 100 canciones con paginación automática), YouTube Music y SoundCloud.")
                 .size(11.5)
                 .color(p.ink3);
 
