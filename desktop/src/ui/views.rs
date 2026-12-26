@@ -3189,8 +3189,9 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
     // === "Todas las canciones" full catalog section below Similar Artists ===
     if !page.tracks.is_empty() {
+        let visible_cap = if app.artist_show_all { page.tracks.len() } else { 25.min(page.tracks.len()) };
         let mut all_list = column![].spacing(4);
-        for (idx, tr) in page.tracks.iter().enumerate() {
+        for (idx, tr) in page.tracks.iter().take(visible_cap).enumerate() {
             let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
             let cov = app.cover_cache.get(&tr.id);
             let liked = app.liked_ids.contains(&tr.id);
@@ -3204,6 +3205,24 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 Message::PlayFromList(page.tracks.clone(), idx),
                 None,
             ));
+        }
+        if page.tracks.len() > visible_cap {
+            let rem = page.tracks.len() - visible_cap;
+            all_list = all_list.push(
+                container(
+                    button(
+                        txt_semi(format!("Mostrar las {rem} canciones restantes"))
+                            .size(12.5)
+                            .color(p.ink),
+                    )
+                    .padding([8, 18])
+                    .style(subtle_button_style(p, false, 14.0))
+                    .on_press(Message::ToggleArtistShowAll),
+                )
+                .padding([8, 0])
+                .center_x(Length::Fill)
+                .width(Length::Fill),
+            );
         }
 
         body = body.push(

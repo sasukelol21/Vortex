@@ -1761,7 +1761,15 @@ impl VortexApp {
                     );
                 }
                 self.scroll_animating = true;
-                Task::none()
+                // Instant zero-latency first step so scrolling responds on the very same frame
+                self.scroll_current_y += (self.scroll_target_y - self.scroll_current_y) * 0.22;
+                scrollable::scroll_to(
+                    MAIN_SCROLL_ID.clone(),
+                    scrollable::AbsoluteOffset {
+                        x: 0.0,
+                        y: self.scroll_current_y.max(0.0),
+                    },
+                )
             }
             Message::MainScrolled(vp) => {
                 let max_y = (vp.content_bounds().height - vp.bounds().height).max(0.0);
@@ -5088,20 +5096,21 @@ impl VortexApp {
 
     pub fn subscription(&self) -> Subscription<Message> {
         // Adaptive Smart FPS:
-        // - 60 FPS (16 ms) ONLY during active animations, scrolling, transitions, or open popovers!
-        // - 8 FPS (125 ms) while focused & calmly listening (aurora drifts imperceptibly smoothly at ~1% CPU!)
-        // - 3 Hz (330 ms) when paused/idle or aurora disabled (~0.1% CPU!)
-        // - 2 Hz (500 ms) when unfocused / in background (~0.1% CPU!)
-        let tick_ms = if self.needs_high_fps() {
-            16
-        } else if !self.main_focused {
-            500
-        } else if self.config.aurora_enabled && !self.config.reduced_motion && self.config.aurora_fps > 0 {
-            (1000 / self.config.aurora_fps.clamp(1, 60) as u64).max(16)
+        // - True VSync `window::frames()` (60/120/144/240 Hz, zero timer jitter!) during active
+        //   scrolling, animations, transitions, or open popovers!
+        // - Calm low-CPU timer when idle or unfocused (~0.1–1% CPU!)
+        let timer = if self.needs_high_fps() {
+            window::frames().map(|_| Message::Tick)
         } else {
-            330
+            let tick_ms = if !self.main_focused {
+                500
+            } else if self.config.aurora_enabled && !self.config.reduced_motion && self.config.aurora_fps > 0 {
+                (1000 / self.config.aurora_fps.clamp(1, 60) as u64).max(16)
+            } else {
+                330
+            };
+            iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::Tick)
         };
-        let timer = iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::Tick);
         let closed = window::close_events().map(Message::WindowClosed);
         let win_events = iced::event::listen_with(|ev, _status, id| match ev {
             iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused(id, true)),
@@ -5200,11 +5209,14 @@ impl VortexApp {
             Screen::About => views::about_view(self, p),
         };
 
-        let animated_screen: Element<'_, Message> = if self.config.reduced_motion || self.screen_anim >= 0.999 {
-            main_screen
-        } else {
-            ScreenTransition::new(main_screen, self.screen_anim, self.screen_dir, p.deep).into()
-        };
+        // Keep widget tree shape constant (never unwrap ScreenTransition) so scroll state never resets!
+        let animated_screen: Element<'_, Message> = ScreenTransition::new(
+            main_screen,
+            if self.config.reduced_motion { 1.0 } else { self.screen_anim },
+            self.screen_dir,
+            p.deep,
+        )
+        .into();
 
         let modal_open = self.palette_open
             || self.settings_open
@@ -5242,7 +5254,9 @@ impl VortexApp {
             .height(Length::Fill);
 
         // Sleek auto-dismissing animated Nuvo Toaster pill above the bottom player bar!
-        let foreground: Element<'_, Message> = if let Some(toast) = &self.toast {
+        // ALWAYS keep `stack![foreground_base, toast_slot]` constant so showing/hiding a toast
+        // (e.g. clicking Heart / Me gusta) NEVER resets `MAIN_SCROLL_ID` back to the top!
+        let toast_slot: Element<'_, Message> = if let Some(toast) = &self.toast {
             let mut toast_row = row![].align_y(iced::Alignment::Center).spacing(9);
             if self.loading_audio || self.import_busy {
                 toast_row = toast_row.push(motion::spinner(
@@ -5253,7 +5267,7 @@ impl VortexApp {
             }
             toast_row = toast_row.push(crate::ui::txt_med(toast).size(12.5).color(p.ink));
 
-            let pill = AnimatedPop::new(
+            AnimatedPop::new(
                 container(
                     container(toast_row)
                         .padding([8, 16])
@@ -5284,14 +5298,15 @@ impl VortexApp {
                 }),
                 self.toast_anim,
                 16.0,
-            );
-            stack![foreground_base, pill]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            )
+            .into()
         } else {
-            foreground_base.into()
+            iced::widget::Space::with_width(0).height(0).into()
         };
+        let foreground: Element<'_, Message> = stack![foreground_base, toast_slot]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
 
         let bg_base: Element<'_, Message> = if self.config.aurora_enabled {
             if self.boot_ultra_light {
