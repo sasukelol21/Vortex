@@ -603,7 +603,10 @@ impl VortexCore {
         self.with_db(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT p.id, p.title, COUNT(pi.item_id) as cnt
+                    "SELECT p.id, p.title, COUNT(pi.item_id) as cnt,
+                            (SELECT pi2.snapshot FROM playlist_items pi2
+                             WHERE pi2.playlist_id = p.id
+                             ORDER BY pi2.position ASC LIMIT 1) as first_snap
                      FROM playlists p
                      LEFT JOIN playlist_items pi ON pi.playlist_id = p.id
                      GROUP BY p.id
@@ -612,10 +615,30 @@ impl VortexCore {
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| {
+                    let first_snap: Option<String> = r.get(3)?;
+                    let (first_track_id, cover_url) = first_snap
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .and_then(|v| TrackItem::from_snapshot(&v))
+                        .map(|tr| {
+                            let cov = tr.cover_url.clone().or_else(|| {
+                                if tr.source == TrackSource::YouTube && !tr.id.starts_with("sp:") {
+                                    let bare = tr.id.strip_prefix("yt:").unwrap_or(&tr.id);
+                                    if bare.len() == 11 {
+                                        return Some(format!("https://i.ytimg.com/vi/{bare}/hqdefault.jpg"));
+                                    }
+                                }
+                                None
+                            });
+                            (Some(tr.id), cov)
+                        })
+                        .unwrap_or((None, None));
                     Ok(PlaylistSummary {
                         id: r.get(0)?,
                         title: r.get(1)?,
                         track_count: r.get(2)?,
+                        cover_url,
+                        first_track_id,
                     })
                 })
                 .map_err(|e| e.to_string())?;
@@ -637,6 +660,8 @@ impl VortexCore {
                 id,
                 title: final_title.to_string(),
                 track_count: 0,
+                cover_url: None,
+                first_track_id: None,
             })
         })
     }

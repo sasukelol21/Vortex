@@ -282,6 +282,8 @@ pub enum Message {
     PlayFromList(Vec<TrackItem>, usize),
     PlaySearchIndex(usize),
     PlayPlaylistIndex(usize),
+    PlayPlaylistById(String),
+    PlayPlaylistLoaded(Vec<TrackItem>),
     PlayQueueIndex(usize),
     EnqueueTrack(TrackItem),
     ClearQueue,
@@ -579,6 +581,7 @@ pub struct VortexApp {
     search_debounce_ticks: u16,
     last_searched_query: String,
     search_generation: u64,
+    pending_enter_open_artist: bool,
     pub queue: Vec<TrackItem>,
     pub queue_index: Option<usize>,
     pub show_queue: bool,
@@ -806,6 +809,7 @@ impl VortexApp {
             search_debounce_ticks: 0,
             last_searched_query: String::new(),
             search_generation: 0,
+            pending_enter_open_artist: false,
             queue: Vec::new(),
             queue_index: None,
             show_queue: false,
@@ -1678,6 +1682,30 @@ impl VortexApp {
 
                 let pool = self.discover_pool();
                 let mut tasks = vec![self.prefetch_covers(&pool)];
+                // Prefetch each playlist's own first-song cover into `entity_covers["pl:{id}"]`
+                if let Some(conn) = self.core_conn.clone() {
+                    for pl in &self.playlists {
+                        let key = format!("pl:{}", pl.id);
+                        if let Some(url) = pl.cover_url.clone() {
+                            if !self.entity_covers.contains_key(&key) {
+                                let c = conn.clone();
+                                tasks.push(Task::perform(
+                                    async move {
+                                        let api = CoreClient::new(c);
+                                        let processed = api
+                                            .fetch_url_bytes(&url)
+                                            .await
+                                            .map(|b| covers::process_cover_bytes(&b));
+                                        (key, processed)
+                                    },
+                                    |(id, cov)| Message::EntityCoverLoaded(id, cov),
+                                ));
+                            }
+                        } else {
+                            self.entity_covers.remove(&key);
+                        }
+                    }
+                }
                 if !self.local_tracks.is_empty() {
                     let loc = self.local_tracks.clone();
                     tasks.push(self.prefetch_covers(&loc));
@@ -2129,18 +2157,28 @@ impl VortexApp {
                     self.screen = Screen::Search;
                     return self.update(Message::SubmitLink);
                 }
-                // Enter in palette opens top entity or plays top song, or opens full search
-                if self.palette_open {
+                // Enter in search bar: if we already have results for this exact query, open the matching Artist profile!
+                if !self.searching && self.last_searched_query == q {
                     if let Some(ent) = self.search_top_entity.clone() {
                         if ent.kind == crate::api::SearchEntityKind::Artist {
                             return self.update(Message::OpenArtist(Some(ent.id), ent.title, ent.cover_url));
                         }
                     }
-                    if !self.search_results.is_empty() {
+                    if let Some(ent) = self
+                        .search_entities
+                        .iter()
+                        .find(|e| e.kind == crate::api::SearchEntityKind::Artist)
+                        .cloned()
+                    {
+                        return self.update(Message::OpenArtist(Some(ent.id), ent.title, ent.cover_url));
+                    }
+                    if self.palette_open && !self.search_results.is_empty() {
                         self.palette_open = false;
-                        return self.update(Message::PlayFromList(self.search_results.clone(), 0));
+                        return self.update(Message::PlaySearchIndex(0));
                     }
                 }
+                // Otherwise run search now and automatically open the Artist profile as soon as results arrive!
+                self.pending_enter_open_artist = true;
                 self.update(Message::SubmitSearch)
             }
             Message::CarouselStep(delta) => {
@@ -2248,7 +2286,7 @@ impl VortexApp {
                 if q.is_empty() {
                     return Task::none();
                 }
-                let cache_key = format!("{:?}:{}", self.search_source, q.to_lowercase());
+                let cache_key = format!("{:?}:{}", self.search_source, q);
                 if let Some(cached) = self.search_cache.get(&cache_key).cloned() {
                     self.last_searched_query = q;
                     self.searching = false;
@@ -2258,9 +2296,28 @@ impl VortexApp {
                         all_ents.insert(0, top.clone());
                     }
                     let pf_ents = self.prefetch_entity_covers(&all_ents);
-                    self.search_top_entity = cached.top_entity;
-                    self.search_entities = cached.entities;
+                    self.search_top_entity = cached.top_entity.clone();
+                    self.search_entities = cached.entities.clone();
                     self.search_results = cached.songs;
+                    if self.pending_enter_open_artist {
+                        self.pending_enter_open_artist = false;
+                        if let Some(ent) = cached
+                            .top_entity
+                            .filter(|e| e.kind == crate::api::SearchEntityKind::Artist)
+                            .or_else(|| {
+                                cached
+                                    .entities
+                                    .into_iter()
+                                    .find(|e| e.kind == crate::api::SearchEntityKind::Artist)
+                            })
+                        {
+                            return Task::batch([
+                                pf_tracks,
+                                pf_ents,
+                                self.update(Message::OpenArtist(Some(ent.id), ent.title, ent.cover_url)),
+                            ]);
+                        }
+                    }
                     return Task::batch([pf_tracks, pf_ents]);
                 }
                 let Some(conn) = self.core_conn.clone() else {
@@ -2387,7 +2444,7 @@ impl VortexApp {
                         let cache_key = format!(
                             "{:?}:{}",
                             self.search_source,
-                            self.last_searched_query.trim().to_lowercase()
+                            self.last_searched_query.trim()
                         );
                         if self.search_cache.len() > 40 {
                             self.search_cache.clear();
@@ -2399,9 +2456,28 @@ impl VortexApp {
                             all_ents.insert(0, top.clone());
                         }
                         let pf_ents = self.prefetch_entity_covers(&all_ents);
-                        self.search_top_entity = bundle.top_entity;
-                        self.search_entities = bundle.entities;
+                        self.search_top_entity = bundle.top_entity.clone();
+                        self.search_entities = bundle.entities.clone();
                         self.search_results = bundle.songs;
+                        if self.pending_enter_open_artist {
+                            self.pending_enter_open_artist = false;
+                            if let Some(ent) = bundle
+                                .top_entity
+                                .filter(|e| e.kind == crate::api::SearchEntityKind::Artist)
+                                .or_else(|| {
+                                    bundle
+                                        .entities
+                                        .into_iter()
+                                        .find(|e| e.kind == crate::api::SearchEntityKind::Artist)
+                                })
+                            {
+                                return Task::batch([
+                                    pf_tracks,
+                                    pf_ents,
+                                    self.update(Message::OpenArtist(Some(ent.id), ent.title, ent.cover_url)),
+                                ]);
+                            }
+                        }
                         return Task::batch([pf_tracks, pf_ents]);
                     }
                     Err(e) => {
@@ -3021,9 +3097,14 @@ impl VortexApp {
                 Task::none()
             }
             Message::DeletePlaylist(pid) => {
+                self.playlists.retain(|pl| pl.id != pid);
+                self.entity_covers.remove(&format!("pl:{pid}"));
                 if self.selected_playlist_id.as_deref() == Some(pid.as_str()) {
                     self.selected_playlist_id = None;
                     self.selected_playlist_items.clear();
+                    if self.screen == Screen::PlaylistDetail {
+                        self.screen = Screen::Library;
+                    }
                 }
                 let Some(conn) = self.core_conn.clone() else {
                     return Task::none();
@@ -3085,6 +3166,32 @@ impl VortexApp {
                     .map(|e| e.track.clone())
                     .collect();
                 self.update(Message::PlayFromList(list, idx))
+            }
+            Message::PlayPlaylistById(pid) => {
+                if self.selected_playlist_id.as_deref() == Some(pid.as_str())
+                    && !self.selected_playlist_items.is_empty()
+                {
+                    return self.update(Message::PlayPlaylistIndex(0));
+                }
+                let Some(conn) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(conn);
+                        let items = api.get_playlist_items(&pid).await.unwrap_or_default();
+                        items.into_iter().map(|e| e.track).collect::<Vec<_>>()
+                    },
+                    Message::PlayPlaylistLoaded,
+                )
+            }
+            Message::PlayPlaylistLoaded(tracks) => {
+                if tracks.is_empty() {
+                    self.toast = Some("Esta playlist está vacía.".into());
+                    return Task::none();
+                }
+                let pf = self.prefetch_covers(&tracks);
+                Task::batch([pf, self.update(Message::PlayFromList(tracks, 0))])
             }
             Message::PlayFromList(list, idx) => {
                 if list.is_empty() || idx >= list.len() {
@@ -3414,6 +3521,30 @@ impl VortexApp {
                 });
                 let pool = self.discover_pool();
                 let mut tasks = vec![self.prefetch_covers(&pool)];
+                // Prefetch each playlist's own first-song cover into `entity_covers["pl:{id}"]`
+                if let Some(conn) = self.core_conn.clone() {
+                    for pl in &self.playlists {
+                        let key = format!("pl:{}", pl.id);
+                        if let Some(url) = pl.cover_url.clone() {
+                            if !self.entity_covers.contains_key(&key) {
+                                let c = conn.clone();
+                                tasks.push(Task::perform(
+                                    async move {
+                                        let api = CoreClient::new(c);
+                                        let processed = api
+                                            .fetch_url_bytes(&url)
+                                            .await
+                                            .map(|b| covers::process_cover_bytes(&b));
+                                        (key, processed)
+                                    },
+                                    |(id, cov)| Message::EntityCoverLoaded(id, cov),
+                                ));
+                            }
+                        } else {
+                            self.entity_covers.remove(&key);
+                        }
+                    }
+                }
                 if !self.more_like_tracks.is_empty() {
                     let ml = self.more_like_tracks.clone();
                     tasks.push(self.prefetch_covers(&ml));

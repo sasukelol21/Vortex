@@ -2480,41 +2480,67 @@ pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 );
             }
 
-            let first_pl_cover = app
-                .selected_playlist_items
-                .first()
-                .and_then(|e| app.cover_cache.get(&e.track.id))
-                .or_else(|| app.history.first().and_then(|t| app.cover_cache.get(&t.id)));
-
             for pl in &app.playlists {
                 if !q.is_empty() && !pl.title.to_lowercase().contains(&q) {
                     continue;
                 }
                 let pid = pl.id.clone();
-                let cov = if app.selected_playlist_id.as_deref() == Some(pl.id.as_str()) {
-                    first_pl_cover
-                } else {
-                    app.history.first().and_then(|t| app.cover_cache.get(&t.id))
-                };
+                let pid_play = pl.id.clone();
+                let pid_del = pl.id.clone();
+                let cov = app
+                    .entity_covers
+                    .get(&format!("pl:{}", pl.id))
+                    .or_else(|| {
+                        pl.first_track_id
+                            .as_deref()
+                            .and_then(|tid| app.cover_cache.get(tid))
+                    });
                 cards.push(
-                    button(
-                        column![
-                            cover_box(cov, 172.0, 14.0, p),
-                            Space::with_height(8),
-                            txt_semi(pl.title.clone()).size(14).color(p.ink),
-                            txt(format!("{} pistas", pl.track_count))
-                                .size(11)
-                                .color(p.ink3),
+                    column![
+                        button(cover_box(cov, 172.0, 14.0, p))
+                            .padding(0)
+                            .style(|_, _| button::Style {
+                                background: None,
+                                ..Default::default()
+                            })
+                            .on_press(Message::OpenPlaylist(pid.clone())),
+                        Space::with_height(6),
+                        row![
+                            button(
+                                column![
+                                    txt_semi(pl.title.clone()).size(13.5).color(p.ink),
+                                    txt(format!("{} pistas", pl.track_count))
+                                        .size(11)
+                                        .color(p.ink3),
+                                ]
+                                .spacing(2)
+                                .width(Length::Fill),
+                            )
+                            .padding(0)
+                            .width(Length::Fill)
+                            .style(|_, _| button::Style {
+                                background: None,
+                                ..Default::default()
+                            })
+                            .on_press(Message::OpenPlaylist(pid)),
+                            button(icons::play(11.0, p.deep))
+                                .width(28)
+                                .height(28)
+                                .padding(7)
+                                .style(play_circle_style(p))
+                                .on_press(Message::PlayPlaylistById(pid_play)),
+                            button(icons::trash(12.0, p.ink3))
+                                .width(28)
+                                .height(28)
+                                .padding(7)
+                                .style(ghost_icon_style(p, false, 14.0))
+                                .on_press(Message::DeletePlaylist(pid_del)),
                         ]
-                        .spacing(2)
+                        .align_y(Alignment::Center)
+                        .spacing(4)
                         .width(172),
-                    )
-                    .padding(0)
-                    .style(|_, _| button::Style {
-                        background: None,
-                        ..Default::default()
-                    })
-                    .on_press(Message::OpenPlaylist(pid))
+                    ]
+                    .width(172)
                     .into(),
                 );
             }
@@ -3038,7 +3064,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                 )
                 .padding([9, 18])
                 .style(play_circle_style(p))
-                .on_press(Message::PlayFromList(all_tracks.clone(), 0)),
+                .on_press(Message::PlayPlaylistIndex(0)),
                 button(icons::shuffle(15.0, p.ink))
                     .width(36)
                     .height(36)
@@ -3046,6 +3072,18 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                     .style(subtle_button_style(p, false, 18.0))
                     .on_press(Message::PlayShuffled(all_tracks.clone())),
                 offline_btn,
+                if let Some(pid) = app.selected_playlist_id.clone() {
+                    Element::from(
+                        button(icons::trash(15.0, p.ink2))
+                            .width(36)
+                            .height(36)
+                            .padding(10)
+                            .style(subtle_button_style(p, false, 18.0))
+                            .on_press(Message::DeletePlaylist(pid)),
+                    )
+                } else {
+                    Space::with_width(0).into()
+                },
             ]
             .align_y(Alignment::Center)
             .spacing(10),

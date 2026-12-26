@@ -140,6 +140,8 @@ pub struct PlaylistSummary {
     pub id: String,
     pub title: String,
     pub track_count: i64,
+    pub cover_url: Option<String>,
+    pub first_track_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -2105,26 +2107,35 @@ impl CoreClient {
                 }
             }
             let sem = IMG_SEM
-                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(6)))
+                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(10)))
                 .clone();
             let _permit = sem.acquire_owned().await.ok()?;
-            let resp = self
-                .http
-                .get(url)
-                .timeout(Duration::from_secs(7))
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-                )
-                .header("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.8")
-                .send()
-                .await
-                .ok()?;
-            if resp.status().is_success() {
-                let bytes = resp.bytes().await.ok()?.to_vec();
-                if bytes.len() > 64 {
-                    let _ = tokio::fs::write(&cache_path, &bytes).await;
-                    return Some(bytes);
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(180)).await;
+                }
+                let Ok(resp) = self
+                    .http
+                    .get(url)
+                    .timeout(Duration::from_secs(9))
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                    )
+                    .header("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.8")
+                    .send()
+                    .await
+                else {
+                    continue;
+                };
+                if resp.status().is_success() {
+                    if let Ok(raw) = resp.bytes().await {
+                        let bytes = raw.to_vec();
+                        if bytes.len() > 64 {
+                            let _ = tokio::fs::write(&cache_path, &bytes).await;
+                            return Some(bytes);
+                        }
+                    }
                 }
             }
         }
@@ -3131,7 +3142,19 @@ impl CoreClient {
     pub async fn fetch_cover_bytes(&self, track: &TrackItem) -> Option<Vec<u8>> {
         if let Some(url) = track.cover_url.as_deref() {
             if url.starts_with("http://") || url.starts_with("https://") {
-                return self.fetch_url_bytes(url).await;
+                if let Some(bytes) = self.fetch_url_bytes(url).await {
+                    return Some(bytes);
+                }
+            }
+        }
+        // Guaranteed fallback for YouTube tracks when lh3.googleusercontent.com fails or cover_url is missing
+        if track.source == TrackSource::YouTube && !track.id.starts_with("sp:") {
+            let bare = track.id.strip_prefix("yt:").unwrap_or(&track.id);
+            if bare.len() == 11 {
+                let fallback_u = format!("https://i.ytimg.com/vi/{bare}/hqdefault.jpg");
+                if let Some(bytes) = self.fetch_url_bytes(&fallback_u).await {
+                    return Some(bytes);
+                }
             }
         }
         if track.source == TrackSource::Local {
