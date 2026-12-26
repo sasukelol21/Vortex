@@ -989,6 +989,231 @@ impl<'a, Message: 'a> From<TabSlideFade<'a, Message>> for Element<'a, Message> {
     }
 }
 
+/// Smooth right-side sliding drawer (used by Cola de reproducción):
+/// Keeps inner child laid out at full `target_width` (zero text reflow/jitter) while
+/// smoothly animating outer width from 0 -> target_width, sliding in from the right edge
+/// with a subtle accent edge sheen and dissolving frosted veil.
+pub struct DrawerSlide<'a, Message> {
+    content: Element<'a, Message>,
+    progress: f32,
+    target_width: f32,
+    bg: Color,
+    accent: Color,
+}
+
+impl<'a, Message> DrawerSlide<'a, Message> {
+    pub fn new(
+        content: impl Into<Element<'a, Message>>,
+        progress: f32,
+        target_width: f32,
+        bg: Color,
+        accent: Color,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            progress: progress.clamp(0.0, 1.0),
+            target_width,
+            bg,
+            accent,
+        }
+    }
+
+    #[inline]
+    fn eased(&self) -> f32 {
+        cubic_bezier(self.progress, 0.16, 1.0, 0.3, 1.0)
+    }
+}
+
+impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for DrawerSlide<'a, Message> {
+    fn size(&self) -> Size<Length> {
+        let w = (self.target_width * self.eased()).max(0.0);
+        Size::new(Length::Fixed(w), Length::Fill)
+    }
+
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(&self, tree: &mut Tree, renderer: &iced::Renderer, limits: &Limits) -> Node {
+        let e = self.eased();
+        let vis_w = (self.target_width * e).clamp(0.0, limits.max().width);
+        let h = limits.max().height;
+        // Always lay out child at full target_width so rows/titles never wrap or jump mid-slide!
+        let child_limits = Limits::new(
+            Size::new(self.target_width, 0.0),
+            Size::new(self.target_width, h),
+        );
+        let child = self
+            .content
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, &child_limits);
+        Node::with_children(Size::new(vis_w, h), vec![child])
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if let Some(child_layout) = layout.children().next() {
+            self.content
+                .as_widget()
+                .operate(&mut tree.children[0], child_layout, renderer, operation);
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        if self.progress < 0.85 {
+            return event::Status::Ignored;
+        }
+        if let Some(child_layout) = layout.children().next() {
+            return self.content.as_widget_mut().on_event(
+                &mut tree.children[0],
+                event,
+                child_layout,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+        }
+        event::Status::Ignored
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if self.progress < 0.85 {
+            return mouse::Interaction::default();
+        }
+        if let Some(child_layout) = layout.children().next() {
+            return self.content.as_widget().mouse_interaction(
+                &tree.children[0],
+                child_layout,
+                cursor,
+                viewport,
+                renderer,
+            );
+        }
+        mouse::Interaction::default()
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+
+        let bounds = layout.bounds();
+        if bounds.width < 1.0 {
+            return;
+        }
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
+
+        let e = self.eased();
+        if e >= 0.996 {
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                child_layout,
+                cursor,
+                viewport,
+            );
+            return;
+        }
+
+        // Slide smoothly in from the right edge + dissolving frosted veil + subtle accent edge line
+        let slide_dx = (1.0 - e) * 28.0;
+        renderer.with_layer(bounds, |renderer| {
+            renderer.with_translation(Vector::new(slide_dx, 0.0), |renderer| {
+                self.content.as_widget().draw(
+                    &tree.children[0],
+                    renderer,
+                    theme,
+                    style,
+                    child_layout,
+                    cursor,
+                    &bounds,
+                );
+            });
+
+            let veil_a = (1.0 - e) * 0.72;
+            if veil_a > 0.01 {
+                renderer.fill_quad(
+                    Quad {
+                        bounds,
+                        ..Quad::default()
+                    },
+                    Background::Color(Color { a: veil_a, ..self.bg }),
+                );
+            }
+
+            // Subtle glowing left border accent while sliding
+            let edge_a = (1.0 - e) * 0.45 * e.min(1.0);
+            if edge_a > 0.01 {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle {
+                            x: bounds.x,
+                            y: bounds.y,
+                            width: 1.5,
+                            height: bounds.height,
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(Color { a: edge_a, ..self.accent }),
+                );
+            }
+        });
+    }
+}
+
+impl<'a, Message: 'a> From<DrawerSlide<'a, Message>> for Element<'a, Message> {
+    fn from(w: DrawerSlide<'a, Message>) -> Self {
+        Self::new(w)
+    }
+}
+
 /// Nuvo's signature 3-bar bouncing miniature playing indicator for active track rows!
 struct PlayingBarsProgram {
     time: f32,

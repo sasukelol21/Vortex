@@ -573,6 +573,7 @@ pub struct VortexApp {
     pub queue: Vec<TrackItem>,
     pub queue_index: Option<usize>,
     pub show_queue: bool,
+    pub queue_anim: f32,
     pub is_playing: bool,
     pub loading_audio: bool,
     pub position_ms: u64,
@@ -795,6 +796,7 @@ impl VortexApp {
             queue: Vec::new(),
             queue_index: None,
             show_queue: false,
+            queue_anim: 0.0,
             is_playing: false,
             loading_audio: false,
             position_ms: 0,
@@ -3030,6 +3032,9 @@ impl VortexApp {
             }
             Message::ToggleQueue => {
                 self.show_queue = !self.show_queue;
+                if self.config.reduced_motion {
+                    self.queue_anim = if self.show_queue { 1.0 } else { 0.0 };
+                }
                 Task::none()
             }
             Message::AudioLoaded(id, res) => {
@@ -4674,6 +4679,17 @@ impl VortexApp {
                 motion::advance_01(&mut self.profile_anim, 300.0, rm);
                 motion::advance_01(&mut self.heart_pop_anim, 240.0, rm);
                 motion::advance_01(&mut self.play_pulse_anim, 170.0, rm);
+                // Smooth frame-rate-independent slide-in/out for the right-side Queue drawer
+                if self.show_queue {
+                    motion::advance_01_dt(&mut self.queue_anim, dt_ms as f32, 280.0, rm);
+                } else if self.queue_anim > 0.0 {
+                    if rm {
+                        self.queue_anim = 0.0;
+                    } else {
+                        let step_dt = (dt_ms as f32).clamp(1.0, 34.0);
+                        self.queue_anim = (self.queue_anim - step_dt / 200.0).max(0.0);
+                    }
+                }
 
                 // Sliding glass `<Lens />` pill interpolation across TopBar, Biblioteca & Sonido tabs
                 let top_target = match self.screen {
@@ -4989,10 +5005,13 @@ impl VortexApp {
                 .map(|i| (i as f32 - self.lyrics_scroll_pos).abs() > 0.004)
                 .unwrap_or(false);
 
+        let queue_target = if self.show_queue { 1.0_f32 } else { 0.0 };
+
         self.scroll_animating
             || self.screen_anim < 0.999
             || lyrics_gliding
             || self.sound_open
+            || (self.queue_anim - queue_target).abs() > 0.002
             || (self.vol_open && (self.vol_anim < 0.999 || self.vol_closing || self.vol_close_grace_ms > 0))
             || self.palette_anim < 0.999
             || self.settings_anim < 0.999
@@ -5152,8 +5171,14 @@ impl VortexApp {
         let mut mid = row![container(center_col).width(Length::Fill).height(Length::Fill)]
             .height(Length::Fill);
 
-        if self.show_queue {
-            mid = mid.push(views::queue_panel(self, p));
+        if self.show_queue || self.queue_anim > 0.004 {
+            mid = mid.push(motion::DrawerSlide::new(
+                views::queue_panel(self, p),
+                self.queue_anim,
+                296.0,
+                crate::ui::popover_bg(p),
+                p.accent,
+            ));
         }
 
         let foreground_base = column![views::top_bar(self, p), mid, views::player_bar(self, p)]

@@ -4689,12 +4689,16 @@ pub fn queue_panel(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         }
     }
 
-    container(scrollable(col).height(Length::Fill))
-        .width(290)
-        .height(Length::Fill)
-        .padding(14)
-        .style(glass_bar_style(p))
-        .into()
+    container(
+        scrollable(col)
+            .style(thin_scrollbar_style(p))
+            .height(Length::Fill),
+    )
+    .width(296)
+    .height(Length::Fill)
+    .padding(14)
+    .style(glass_bar_style(p))
+    .into()
 }
 
 /// Nuvo-style floating bottom Player Island:
