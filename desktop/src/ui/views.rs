@@ -3187,6 +3187,51 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         );
     }
 
+    // === "Todas las canciones" full catalog section below Similar Artists ===
+    if !page.tracks.is_empty() {
+        let mut all_list = column![].spacing(4);
+        for (idx, tr) in page.tracks.iter().enumerate() {
+            let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
+            let cov = app.cover_cache.get(&tr.id);
+            let liked = app.liked_ids.contains(&tr.id);
+            all_list = all_list.push(track_row(
+                tr,
+                cov,
+                idx,
+                liked,
+                is_cur,
+                p,
+                Message::PlayFromList(page.tracks.clone(), idx),
+                None,
+            ));
+        }
+
+        body = body.push(
+            column![
+                row![
+                    txt_bold("Todas las canciones").size(20).color(p.ink),
+                    txt(format!("· {}", page.tracks.len())).size(13).color(p.ink3),
+                    horizontal_space(),
+                    button(
+                        row![
+                            icons::play(11.0, p.on_accent),
+                            txt_semi("Reproducir todo").size(12).color(p.on_accent),
+                        ]
+                        .align_y(Alignment::Center)
+                        .spacing(6),
+                    )
+                    .padding([6, 14])
+                    .style(accent_button_style(p, 14.0))
+                    .on_press(Message::PlayFromList(page.tracks.clone(), 0)),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(8),
+                all_list,
+            ]
+            .spacing(12),
+        );
+    }
+
     body = body.push(Space::with_height(18));
 
     scrollable(column![hero, body].spacing(10))

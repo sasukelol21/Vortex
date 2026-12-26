@@ -988,8 +988,7 @@ impl VortexApp {
     }
 
     fn prefetch_artist_media(&mut self, page: &ArtistPageData) -> Task<Message> {
-        let track_limit = if self.artist_show_all { 36 } else { 14 };
-        let initial_tracks: Vec<TrackItem> = page.tracks.iter().take(track_limit).cloned().collect();
+        let initial_tracks: Vec<TrackItem> = page.tracks.iter().take(80).cloned().collect();
         let pf_tracks = self.prefetch_covers(&initial_tracks);
         let mut tasks = vec![pf_tracks];
         let Some(conn) = self.core_conn.clone() else {
@@ -1044,8 +1043,8 @@ impl VortexApp {
             }
         }
 
-        // 3. Album & Single Release Covers (keep GPU atlas lean: up to 8 albums + 8 singles)
-        for rel in page.albums.iter().take(8).chain(page.singles.iter().take(8)) {
+        // 3. Album & Single Release Covers (load all visible albums & singles up to 36 each)
+        for rel in page.albums.iter().take(36).chain(page.singles.iter().take(36)) {
             let key = format!("rel:{}", rel.id);
             if self.entity_covers.contains_key(&key) {
                 continue;
@@ -1070,8 +1069,8 @@ impl VortexApp {
             }
         }
 
-        // 4. Circular Similar Artists Avatars (up to 8)
-        for sim in page.similar.iter().take(8) {
+        // 4. Circular Similar Artists Avatars (up to 24)
+        for sim in page.similar.iter().take(24) {
             let key = format!("sim:{}", sim.id);
             if self.circle_covers.contains_key(&key) {
                 continue;
@@ -1095,6 +1094,9 @@ impl VortexApp {
                 ));
             }
         }
+
+        // 5. Artist track covers right away
+        tasks.push(self.prefetch_covers(&page.tracks));
 
         Task::batch(tasks)
     }
@@ -1381,7 +1383,7 @@ impl VortexApp {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        for tr in tracks.iter().take(28) {
+        for tr in tracks.iter().take(80) {
             if self.cover_cache.contains_key(&tr.id) || self.cover_requested.contains(&tr.id) {
                 continue;
             }
@@ -1480,7 +1482,7 @@ impl VortexApp {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        for ent in entities.iter().take(10) {
+        for ent in entities.iter().take(24) {
             if self.entity_covers.contains_key(&ent.id) {
                 continue;
             }
@@ -3055,6 +3057,10 @@ impl VortexApp {
                 if self.config.reduced_motion {
                     self.queue_anim = if self.show_queue { 1.0 } else { 0.0 };
                 }
+                if self.show_queue && !self.queue.is_empty() {
+                    let q = self.queue.clone();
+                    return self.prefetch_covers(&q);
+                }
                 Task::none()
             }
             Message::AudioLoaded(id, res) => {
@@ -3100,12 +3106,15 @@ impl VortexApp {
             }
             Message::CoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.cover_cache.len() >= 48 {
+                    if self.cover_cache.len() >= 180 {
                         let cur_id = self.current_track().map(|t| t.id.clone());
                         if let Some(k) = self
                             .cover_cache
                             .keys()
-                            .find(|k| cur_id.as_deref() != Some(k.as_str()))
+                            .find(|k| {
+                                cur_id.as_deref() != Some(k.as_str())
+                                    && !self.queue.iter().any(|q| q.id == **k)
+                            })
                             .cloned()
                         {
                             self.cover_cache.remove(&k);
@@ -3123,12 +3132,15 @@ impl VortexApp {
                 Task::none()
             }
             Message::BatchCoverLoaded(id, cov) => {
-                if self.cover_cache.len() >= 48 {
+                if self.cover_cache.len() >= 180 {
                     let cur_id = self.current_track().map(|t| t.id.clone());
                     if let Some(k) = self
                         .cover_cache
                         .keys()
-                        .find(|k| cur_id.as_deref() != Some(k.as_str()))
+                        .find(|k| {
+                            cur_id.as_deref() != Some(k.as_str())
+                                && !self.queue.iter().any(|q| q.id == **k)
+                        })
                         .cloned()
                     {
                         self.cover_cache.remove(&k);
