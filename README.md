@@ -17,7 +17,7 @@
 
 Installers are available under [Releases](https://github.com/sasukelol21/Vortex/releases):
 
-- **Windows (64-bit):** `Vortex-Setup-1.2.1.exe`
+- **Windows (64-bit):** `Vortex-Setup-1.2.0.exe`
 - **Android (8.0+):** `Vortex-Mobile-1.1.0.apk`
 
 ## Screenshots
