@@ -2940,49 +2940,76 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         );
     } else {
         let half = (shown_tracks.len() + 1) / 2;
-        let max_title = if two_cols { 38 } else { 62 };
+        let max_title = if two_cols { 30 } else { 54 };
         let mut left_col = column![].spacing(6).width(Length::Fill);
         let mut right_col = column![].spacing(6).width(Length::Fill);
 
         for (idx, tr) in shown_tracks.iter().enumerate() {
             let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
+            let is_liked = app.liked_ids.contains(&tr.id);
             let cover = app.cover_cache.get(&tr.id);
-            let item = mouse_area(
-                button(
-                    row![
-                        cover_box(cover, 46.0, 8.0, p),
-                        column![
-                            txt_med(truncate_chars(&tr.title, max_title))
-                                .size(14)
-                                .color(if is_cur { p.accent } else { p.ink }),
-                            txt(truncate_chars(
-                                if tr.album.is_empty() {
-                                    &tr.artist
-                                } else {
-                                    &tr.album
-                                },
-                                max_title
-                            ))
-                            .size(12)
-                            .color(p.ink3),
-                        ]
-                        .spacing(2)
-                        .width(Length::Fill),
-                        txt(if tr.duration_ms > 0 {
-                            format_ms(tr.duration_ms)
-                        } else {
-                            String::new()
-                        })
+            let play_btn = button(
+                row![
+                    cover_box(cover, 46.0, 8.0, p),
+                    column![
+                        txt_med(truncate_chars(&tr.title, max_title))
+                            .size(14)
+                            .color(if is_cur { p.accent } else { p.ink }),
+                        txt(truncate_chars(
+                            if tr.album.is_empty() {
+                                &tr.artist
+                            } else {
+                                &tr.album
+                            },
+                            max_title
+                        ))
                         .size(12)
                         .color(p.ink3),
                     ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    txt(if tr.duration_ms > 0 {
+                        format_ms(tr.duration_ms)
+                    } else {
+                        String::new()
+                    })
+                    .size(12)
+                    .color(p.ink3),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(12),
+            )
+            .width(Length::Fill)
+            .padding([8, 10])
+            .style(transparent_row_style(p, is_cur))
+            .on_press(Message::PlayFromList(page.tracks.clone(), idx));
+
+            let like_btn = button(icons::heart(
+                14.5,
+                if is_liked { p.accent } else { p.ink2 },
+                is_liked,
+            ))
+            .padding([7, 8])
+            .style(ghost_icon_style(p, false, 8.0))
+            .on_press(Message::ToggleLike(tr.clone()));
+
+            let queue_btn = button(icons::plus(14.5, p.ink2))
+                .padding([7, 8])
+                .style(ghost_icon_style(p, false, 8.0))
+                .on_press(Message::EnqueueTrack(tr.clone()));
+
+            let more_btn = button(icons::more_dots(14.0, p.ink2))
+                .padding([7, 8])
+                .style(ghost_icon_style(p, false, 8.0))
+                .on_press(Message::OpenTrackMenu {
+                    track: tr.clone(),
+                    playlist_ctx: None,
+                });
+
+            let item = mouse_area(
+                row![play_btn, like_btn, queue_btn, more_btn]
                     .align_y(Alignment::Center)
-                    .spacing(12),
-                )
-                .width(Length::Fill)
-                .padding([8, 10])
-                .style(transparent_row_style(p, is_cur))
-                .on_press(Message::PlayFromList(page.tracks.clone(), idx)),
+                    .spacing(3),
             )
             .on_right_press(Message::OpenTrackMenu {
                 track: tr.clone(),
@@ -3195,6 +3222,14 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
             let cov = app.cover_cache.get(&tr.id);
             let liked = app.liked_ids.contains(&tr.id);
+            let more_btn: Element<'_, Message> = button(icons::more_dots(14.0, p.ink2))
+                .padding([7, 8])
+                .style(ghost_icon_style(p, false, 8.0))
+                .on_press(Message::OpenTrackMenu {
+                    track: tr.clone(),
+                    playlist_ctx: None,
+                })
+                .into();
             all_list = all_list.push(track_row(
                 tr,
                 cov,
@@ -3203,7 +3238,7 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 is_cur,
                 p,
                 Message::PlayFromList(page.tracks.clone(), idx),
-                None,
+                Some(more_btn),
             ));
         }
         if page.tracks.len() > visible_cap {
