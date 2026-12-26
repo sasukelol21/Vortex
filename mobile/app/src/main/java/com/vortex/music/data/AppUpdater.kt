@@ -74,18 +74,25 @@ class AppUpdater {
                 }
                 val assets = root["assets"]?.jsonArray
                 var apkUrl: String? = null
+                var apkVersion: String? = null
+                val verRegex = Regex("""(\d+\.\d+\.\d+)""")
                 if (assets != null) {
                     for (el in assets) {
                         val obj = el.jsonObject
-                        val name = obj["name"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                        val name = obj["name"]?.jsonPrimitive?.content.orEmpty()
                         val url = obj["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
-                        if (name.endsWith(".apk") && url.startsWith("https://")) {
+                        if (name.lowercase().endsWith(".apk") && url.startsWith("https://")) {
                             apkUrl = url
+                            apkVersion = verRegex.find(name)?.groupValues?.getOrNull(1)
                             break
                         }
                     }
                 }
                 if (apkUrl.isNullOrBlank()) {
+                    return@withContext Result.success(null)
+                }
+                val effectiveVersion = apkVersion ?: tag
+                if (!isNewer(effectiveVersion, currentVersion)) {
                     return@withContext Result.success(null)
                 }
                 val notes = root["body"]?.jsonPrimitive?.content.orEmpty()
@@ -94,7 +101,7 @@ class AppUpdater {
                     .filter { it.isNotEmpty() }
                     .take(4)
                     .joinToString("\n")
-                Result.success(UpdateRelease(version = tag, downloadUrl = apkUrl, notes = notes))
+                Result.success(UpdateRelease(version = effectiveVersion, downloadUrl = apkUrl, notes = notes))
             }
         } catch (t: Throwable) {
             Result.failure(t)
