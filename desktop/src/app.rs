@@ -220,7 +220,7 @@ pub enum Message {
     SetImportTab(ImportTab),
     ImportUrlChanged(String),
     SubmitImportUrl,
-    ImportUrlFinished(Result<(String, String, usize), String>),
+    ImportUrlFinished(Result<(String, String, usize, usize), String>),
     ToggleReducedMotion,
     ToggleAurora,
     ToggleAuroraBassReactive,
@@ -1971,10 +1971,17 @@ impl VortexApp {
             Message::ImportUrlFinished(res) => {
                 self.import_busy = false;
                 match res {
-                    Ok((pid, title, count)) => {
+                    Ok((pid, title, count, total)) => {
                         self.import_open = false;
                         self.import_url.clear();
-                        self.toast = Some(format!("Playlist «{title}» importada ({count} pistas)"));
+                        if total > count {
+                            self.toast = Some(format!(
+                                "«{title}» creada ({count} listas · cargando {} más en segundo plano…)",
+                                total - count
+                            ));
+                        } else {
+                            self.toast = Some(format!("Playlist «{title}» importada ({count} pistas)"));
+                        }
                         return Task::batch([
                             self.load_all_task(),
                             self.update(Message::OpenPlaylist(pid)),
