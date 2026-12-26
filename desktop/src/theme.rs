@@ -13,19 +13,70 @@ pub enum ThemeId {
     Amethyst,
     Obsidian,
     Blossom,
+    Rose,
+    Crimson,
+    Coral,
     Dusk,
+    Sunset,
     Amber,
+    Gold,
     Matcha,
     Moss,
+    Emerald,
+    Sage,
+    Teal,
     Frost,
-    Ink,
+    Cyan,
+    Cobalt,
     Midnight,
+    Ink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
     Dark,
     Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VisualStyle {
+    Classic,
+    LiquidGlass,
+    Glow,
+    Oled,
+}
+
+impl Default for VisualStyle {
+    fn default() -> Self {
+        Self::Classic
+    }
+}
+
+impl VisualStyle {
+    pub const ALL: &'static [VisualStyle] = &[
+        VisualStyle::Classic,
+        VisualStyle::LiquidGlass,
+        VisualStyle::Glow,
+        VisualStyle::Oled,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VisualStyle::Classic => "Clásico",
+            VisualStyle::LiquidGlass => "Liquid Glass",
+            VisualStyle::Glow => "Glow",
+            VisualStyle::Oled => "OLED",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            VisualStyle::Classic => "Cristal esmerilado suave y equilibrado",
+            VisualStyle::LiquidGlass => "Vidrio líquido traslúcido con brillos especulares",
+            VisualStyle::Glow => "Bordes luminosos y resplandor de neón con tu color",
+            VisualStyle::Oled => "Superficies negro puro con máximo contraste",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -40,9 +91,20 @@ pub struct Palette {
     pub tint: Color,
     pub accent: Color,
     pub on_accent: Color,
+    pub style: VisualStyle,
 }
 
 impl Palette {
+    pub fn with_visual_style(mut self, style: VisualStyle) -> Self {
+        self.style = style;
+        if style == VisualStyle::Oled {
+            self.deep = Color::from_rgb8(0x04, 0x04, 0x06);
+            self.field = Color::from_rgb8(0x08, 0x08, 0x0b);
+            self.raised = Color::from_rgb8(0x11, 0x11, 0x16);
+        }
+        self
+    }
+
     pub fn with_custom_accent(mut self, rgb: Option<[u8; 3]>, mode: ThemeMode) -> Self {
         if let Some([r, g, b]) = rgb {
             self.accent = Color::from_rgb8(r, g, b);
@@ -69,13 +131,23 @@ impl ThemeId {
         ThemeId::Amethyst,
         ThemeId::Obsidian,
         ThemeId::Blossom,
+        ThemeId::Rose,
+        ThemeId::Crimson,
+        ThemeId::Coral,
         ThemeId::Dusk,
+        ThemeId::Sunset,
         ThemeId::Amber,
+        ThemeId::Gold,
         ThemeId::Matcha,
         ThemeId::Moss,
+        ThemeId::Emerald,
+        ThemeId::Sage,
+        ThemeId::Teal,
         ThemeId::Frost,
-        ThemeId::Ink,
+        ThemeId::Cyan,
+        ThemeId::Cobalt,
         ThemeId::Midnight,
+        ThemeId::Ink,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,13 +162,23 @@ impl ThemeId {
             ThemeId::Amethyst => "Amatista",
             ThemeId::Obsidian => "Obsidiana",
             ThemeId::Blossom => "Flor",
+            ThemeId::Rose => "Rosa Neón",
+            ThemeId::Crimson => "Carmesí",
+            ThemeId::Coral => "Coral",
             ThemeId::Dusk => "Ocaso",
+            ThemeId::Sunset => "Atardecer",
             ThemeId::Amber => "Ámbar",
+            ThemeId::Gold => "Oro",
             ThemeId::Matcha => "Matcha",
             ThemeId::Moss => "Musgo",
+            ThemeId::Emerald => "Esmeralda",
+            ThemeId::Sage => "Salvia",
+            ThemeId::Teal => "Turquesa",
             ThemeId::Frost => "Escarcha",
-            ThemeId::Ink => "Tinta",
+            ThemeId::Cyan => "Cian Eléctrico",
+            ThemeId::Cobalt => "Cobalto",
             ThemeId::Midnight => "Medianoche",
+            ThemeId::Ink => "Tinta",
         }
     }
 
@@ -221,6 +303,67 @@ impl ThemeId {
             (ThemeId::Midnight, ThemeMode::Light) => light(
                 0xf4f7ff, 0xe9eefb, 0xffffff, 0x101320, 0x5a6584, 0x4a69b0,
             ),
+            // === 10 NEW FULL-SPECTRUM COLORS ===
+            (ThemeId::Rose, ThemeMode::Dark) => dark(
+                0x290c1c, 0x1b0612, 0x3b1429, 0xfff0f7, 0xcf9ab8, 0xff5ca8,
+            ),
+            (ThemeId::Rose, ThemeMode::Light) => light(
+                0xffe0ef, 0xffcde5, 0xfff5fa, 0x2e0c1f, 0x733a59, 0xd41c76,
+            ),
+            (ThemeId::Crimson, ThemeMode::Dark) => dark(
+                0x26090d, 0x180407, 0x381016, 0xfff0f2, 0xc7959c, 0xff4d67,
+            ),
+            (ThemeId::Crimson, ThemeMode::Light) => light(
+                0xffe0e4, 0xffccd3, 0xfff4f5, 0x2b0a0f, 0x733941, 0xc71834,
+            ),
+            (ThemeId::Coral, ThemeMode::Dark) => dark(
+                0x2b1210, 0x1d0a08, 0x3d1c19, 0xfff2f0, 0xcba19c, 0xff7b6b,
+            ),
+            (ThemeId::Coral, ThemeMode::Light) => light(
+                0xffe5e1, 0xffd5ce, 0xfff6f5, 0x2e1310, 0x75453f, 0xd13d2a,
+            ),
+            (ThemeId::Sunset, ThemeMode::Dark) => dark(
+                0x2b1308, 0x1c0b04, 0x3e1e0f, 0xfff3eb, 0xcda48d, 0xff8c42,
+            ),
+            (ThemeId::Sunset, ThemeMode::Light) => light(
+                0xffe8d6, 0xffd9bd, 0xfff7f0, 0x2e1608, 0x754b32, 0xc95208,
+            ),
+            (ThemeId::Gold, ThemeMode::Dark) => dark(
+                0x211a04, 0x151002, 0x32280b, 0xfff9e6, 0xc7b98a, 0xffd24c,
+            ),
+            (ThemeId::Gold, ThemeMode::Light) => light(
+                0xfff2c9, 0xfae6ad, 0xfffbeb, 0x292004, 0x6b5c2d, 0xa87700,
+            ),
+            (ThemeId::Emerald, ThemeMode::Dark) => dark(
+                0x062118, 0x02150f, 0x0e3126, 0xebfff7, 0x8ec4b1, 0x2ee59d,
+            ),
+            (ThemeId::Emerald, ThemeMode::Light) => light(
+                0xd8faec, 0xc2f2df, 0xf0fff9, 0x06261b, 0x2d6954, 0x008755,
+            ),
+            (ThemeId::Sage, ThemeMode::Dark) => dark(
+                0x172121, 0x0f1717, 0x233030, 0xeef5f4, 0x9ab0ae, 0x84d6cf,
+            ),
+            (ThemeId::Sage, ThemeMode::Light) => light(
+                0xdfeceb, 0xcfe2e0, 0xf2f8f8, 0x152221, 0x4b6361, 0x227871,
+            ),
+            (ThemeId::Teal, ThemeMode::Dark) => dark(
+                0x042126, 0x02161a, 0x0b3138, 0xe8fbff, 0x88bac4, 0x2dd4bf,
+            ),
+            (ThemeId::Teal, ThemeMode::Light) => light(
+                0xd4f7f4, 0xbceee9, 0xf0fffd, 0x062429, 0x2f646b, 0x007a6e,
+            ),
+            (ThemeId::Cyan, ThemeMode::Dark) => dark(
+                0x051a29, 0x02101c, 0x0c283d, 0xeaf8ff, 0x8cb8d4, 0x38e8ff,
+            ),
+            (ThemeId::Cyan, ThemeMode::Light) => light(
+                0xd6f4ff, 0xbeeaff, 0xf0fbff, 0x061d2e, 0x325d7a, 0x007aa6,
+            ),
+            (ThemeId::Cobalt, ThemeMode::Dark) => dark(
+                0x081533, 0x040d21, 0x11224a, 0xedf4ff, 0x90a9d9, 0x5c9eff,
+            ),
+            (ThemeId::Cobalt, ThemeMode::Light) => light(
+                0xdce9ff, 0xc8ddff, 0xf2f7ff, 0x0b1938, 0x3a5487, 0x1c5fd4,
+            ),
         }
     }
 
@@ -262,6 +405,7 @@ fn dark(field: u32, deep: u32, raised: u32, ink: u32, ink3: u32, accent: u32) ->
         tint: with_alpha(ink_c, 0.07),
         accent: hex(accent),
         on_accent: field_c,
+        style: VisualStyle::Classic,
     }
 }
 
@@ -278,5 +422,6 @@ fn light(field: u32, deep: u32, raised: u32, ink: u32, ink3: u32, accent: u32) -
         tint: with_alpha(ink_c, 0.06),
         accent: hex(accent),
         on_accent: Color::WHITE,
+        style: VisualStyle::Classic,
     }
 }

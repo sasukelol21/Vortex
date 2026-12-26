@@ -426,6 +426,30 @@ impl<Message> Program<Message> for HomeLayoutPreviewCanvas {
                     );
                 }
             }
+            HomeLayout::Aura => {
+                // 3 floating dark glass panels with circular vinyl cover in center
+                frame.fill(&Path::rounded_rectangle(Point::new(8.0, 14.0), Size::new(w * 0.20, 44.0), 4.0.into()), soft);
+                frame.fill(&Path::rounded_rectangle(Point::new(w * 0.31, 10.0), Size::new(w * 0.38, 52.0), 6.0.into()), mid);
+                frame.fill(&Path::circle(Point::new(w * 0.43, 36.0), 12.0), hi);
+                frame.fill(&Path::rounded_rectangle(Point::new(w * 0.72, 14.0), Size::new(w * 0.20, 44.0), 4.0.into()), soft);
+            }
+            HomeLayout::Arcade => {
+                // Left player deck + curved osu!-style right song banners
+                frame.fill(&Path::rounded_rectangle(Point::new(6.0, 8.0), Size::new(w * 0.32, 56.0), 5.0.into()), soft);
+                frame.fill(&Path::rounded_rectangle(Point::new(10.0, 12.0), Size::new(w * 0.24, 24.0), 4.0.into()), mid);
+                for row_i in 0..5 {
+                    let indent = ((row_i as i32 - 2).abs() as f32) * 5.0;
+                    let col = if row_i == 2 { hi } else { Color { a: 0.42, ..p.accent } };
+                    frame.fill(
+                        &Path::rounded_rectangle(
+                            Point::new(w * 0.42 + indent, 9.0 + row_i as f32 * 11.0),
+                            Size::new(w * 0.54 - indent, 8.0),
+                            2.5.into(),
+                        ),
+                        col,
+                    );
+                }
+            }
         }
 
         frame.stroke(

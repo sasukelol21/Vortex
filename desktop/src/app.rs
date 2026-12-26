@@ -23,7 +23,7 @@ use crate::config::{
 use crate::vortex_core::VortexCore;
 use crate::i18n::{self, Language};
 use crate::smtc::{SmtcAction, SmtcController, SmtcMetadata};
-use crate::theme::{ThemeId, ThemeMode};
+use crate::theme::{ThemeId, ThemeMode, VisualStyle};
 use crate::ui::backdrop::BackdropCanvas;
 use crate::ui::covers::{self, ProcessedCover};
 use crate::ui::motion::{self, AnimatedPop};
@@ -342,6 +342,7 @@ pub enum Message {
     RemoveMoment(String),
     SetTheme(ThemeId),
     SetThemeMode(ThemeMode),
+    SetVisualStyle(VisualStyle),
     SetHomeLayout(HomeLayout),
     SetCustomAccent(Option<[u8; 3]>),
     DownloadTool(String),
@@ -881,7 +882,8 @@ impl VortexApp {
             .config
             .theme
             .palette(self.config.mode)
-            .with_custom_accent(self.config.custom_accent, self.config.mode);
+            .with_custom_accent(self.config.custom_accent, self.config.mode)
+            .with_visual_style(self.config.visual_style);
         iced::Theme::custom(
             format!("Vortex {}", self.config.theme.name()),
             iced::theme::Palette {
@@ -3803,6 +3805,11 @@ impl VortexApp {
                 self.config.save();
                 Task::none()
             }
+            Message::SetVisualStyle(st) => {
+                self.config.visual_style = st;
+                self.config.save();
+                Task::none()
+            }
             Message::SetHomeLayout(layout) => {
                 if self.config.home_layout != layout {
                     self.config.home_layout = layout;
@@ -4575,6 +4582,7 @@ impl VortexApp {
                     theme: self.config.theme,
                     mode: self.config.mode,
                     home_layout: self.config.home_layout,
+                    visual_style: self.config.visual_style,
                     custom_accent: None,
                     eq_enabled: false,
                     eq_preset: "Plano".to_string(),
@@ -5197,7 +5205,8 @@ impl VortexApp {
             .config
             .theme
             .palette(self.config.mode)
-            .with_custom_accent(self.config.custom_accent, self.config.mode);
+            .with_custom_accent(self.config.custom_accent, self.config.mode)
+            .with_visual_style(self.config.visual_style);
 
         if self.notch_window == Some(window) {
             return notch::notch_view(self, p);

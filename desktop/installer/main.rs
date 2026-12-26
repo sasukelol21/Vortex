@@ -161,7 +161,7 @@ $sc3.Save()
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex'
 New-Item -Path $reg -Force | Out-Null
 Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Vortex'
-Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.2.1'
+Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.3.0'
 Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'sasukelol21'
 Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value $ico
 Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value $dest
@@ -191,7 +191,7 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
     let dest = install_dir()?;
     if !silent {
         let prompt = format!(
-            "¿Deseas instalar Vortex 1.2.1 en tu equipo?\n\n\
+            "¿Deseas instalar Vortex 1.3.0 en tu equipo?\n\n\
              Carpeta: {}\n\n\
              • Reproductor 100 % Rust nativo con núcleo integrado (~65 MB RAM)\n\
              • Crea accesos directos en el Escritorio y Menú Inicio\n\
@@ -200,7 +200,7 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
             dest.display()
         );
         if msg_box(
-            "Instalador de Vortex 1.2.1",
+            "Instalador de Vortex 1.3.0",
             &prompt,
             MB_YESNO | MB_ICONINFORMATION,
         ) != IDYES
@@ -227,11 +227,11 @@ fn main() {
                     .spawn();
             } else if !silent {
                 let done = format!(
-                    "¡Vortex 1.2.1 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
+                    "¡Vortex 1.3.0 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
                     dest.display()
                 );
                 if msg_box(
-                    "Vortex 1.2.1 instalado",
+                    "Vortex 1.3.0 instalado",
                     &done,
                     MB_YESNO | MB_ICONINFORMATION,
                 ) == IDYES

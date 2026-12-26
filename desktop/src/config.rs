@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
-use crate::theme::{ThemeId, ThemeMode};
+use crate::theme::{ThemeId, ThemeMode, VisualStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepeatMode {
@@ -91,6 +91,8 @@ pub enum HomeLayout {
     Bento,
     Editorial,
     Compact,
+    Aura,
+    Arcade,
 }
 
 impl Default for HomeLayout {
@@ -105,6 +107,8 @@ impl HomeLayout {
         HomeLayout::Bento,
         HomeLayout::Editorial,
         HomeLayout::Compact,
+        HomeLayout::Aura,
+        HomeLayout::Arcade,
     ];
 
     pub fn label(self) -> &'static str {
@@ -113,6 +117,8 @@ impl HomeLayout {
             HomeLayout::Bento => "Bento",
             HomeLayout::Editorial => "Editorial",
             HomeLayout::Compact => "Compacto",
+            HomeLayout::Aura => "Aura",
+            HomeLayout::Arcade => "Arcade",
         }
     }
 
@@ -123,6 +129,8 @@ impl HomeLayout {
             HomeLayout::Bento => "Mosaico moderno con destacado y accesos rápidos",
             HomeLayout::Editorial => "Portada hero centrada con ambiente inmersivo",
             HomeLayout::Compact => "Tarjetas rápidas y lista densa de pistas",
+            HomeLayout::Aura => "3 paneles flotantes con vinilo circular, reloj y cola",
+            HomeLayout::Arcade => "Deck lateral + selector curvo de canciones estilo ritmo",
         }
     }
 
@@ -132,6 +140,8 @@ impl HomeLayout {
             HomeLayout::Bento => 1,
             HomeLayout::Editorial => 2,
             HomeLayout::Compact => 3,
+            HomeLayout::Aura => 4,
+            HomeLayout::Arcade => 5,
         }
     }
 }
@@ -185,6 +195,8 @@ pub struct UserProfile {
     pub mode: ThemeMode,
     #[serde(default)]
     pub home_layout: HomeLayout,
+    #[serde(default)]
+    pub visual_style: VisualStyle,
     #[serde(default)]
     pub custom_accent: Option<[u8; 3]>,
     #[serde(default)]
@@ -342,6 +354,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub home_layout: HomeLayout,
     #[serde(default)]
+    pub visual_style: VisualStyle,
+    #[serde(default)]
     pub custom_accent: Option<[u8; 3]>,
     #[serde(default = "default_aurora_fps")]
     pub aurora_fps: u8,
@@ -413,6 +427,7 @@ impl Default for AppConfig {
             moving_speed: default_moving_speed(),
             track_moments: HashMap::new(),
             home_layout: HomeLayout::Classic,
+            visual_style: VisualStyle::Classic,
             custom_accent: None,
             aurora_fps: default_aurora_fps(),
             cover_quality_px: default_cover_quality_px(),

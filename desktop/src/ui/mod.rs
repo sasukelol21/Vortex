@@ -148,22 +148,59 @@ impl<'a, Message: 'a> From<TopLayer<'a, Message>> for Element<'a, Message> {
     }
 }
 
-/// Solid velvety opaque popover surface matching Nuvo `--n-pop-solid` (zero bleed-through!).
+/// Popover surface background adapted to active `VisualStyle`
 pub fn popover_bg(p: Palette) -> Color {
-    Color::from_rgb(
-        (p.deep.r * 0.88 + p.raised.r * 0.12).clamp(0.0, 1.0),
-        (p.deep.g * 0.88 + p.raised.g * 0.12).clamp(0.0, 1.0),
-        (p.deep.b * 0.88 + p.raised.b * 0.12).clamp(0.0, 1.0),
-    )
+    match p.style {
+        crate::theme::VisualStyle::LiquidGlass => Color::from_rgba(
+            (p.deep.r * 0.65 + p.raised.r * 0.35).clamp(0.0, 1.0),
+            (p.deep.g * 0.65 + p.raised.g * 0.35).clamp(0.0, 1.0),
+            (p.deep.b * 0.65 + p.raised.b * 0.35).clamp(0.0, 1.0),
+            0.78,
+        ),
+        crate::theme::VisualStyle::Oled => Color::from_rgb8(0x09, 0x09, 0x0c),
+        _ => Color::from_rgb(
+            (p.deep.r * 0.88 + p.raised.r * 0.12).clamp(0.0, 1.0),
+            (p.deep.g * 0.88 + p.raised.g * 0.12).clamp(0.0, 1.0),
+            (p.deep.b * 0.88 + p.raised.b * 0.12).clamp(0.0, 1.0),
+        ),
+    }
 }
 
-/// Opaque pre-blended dark-tinted rim (zero sRGB white-pixel stairstepping on rounded corners!)
+/// Panel border rim adapted to active `VisualStyle` (specular frosted rim for Liquid Glass, neon accent for Glow!)
 pub fn panel_rim(p: Palette) -> Color {
-    Color::from_rgb(
-        (p.deep.r * 0.62 + p.raised.r * 0.34 + p.ink.r * 0.04).clamp(0.0, 1.0),
-        (p.deep.g * 0.62 + p.raised.g * 0.34 + p.ink.g * 0.04).clamp(0.0, 1.0),
-        (p.deep.b * 0.62 + p.raised.b * 0.34 + p.ink.b * 0.04).clamp(0.0, 1.0),
-    )
+    match p.style {
+        crate::theme::VisualStyle::LiquidGlass => Color { a: 0.28, ..p.ink },
+        crate::theme::VisualStyle::Glow => Color { a: 0.78, ..p.accent },
+        crate::theme::VisualStyle::Oled => Color { a: 0.14, ..p.ink },
+        crate::theme::VisualStyle::Classic => Color::from_rgb(
+            (p.deep.r * 0.62 + p.raised.r * 0.34 + p.ink.r * 0.04).clamp(0.0, 1.0),
+            (p.deep.g * 0.62 + p.raised.g * 0.34 + p.ink.g * 0.04).clamp(0.0, 1.0),
+            (p.deep.b * 0.62 + p.raised.b * 0.34 + p.ink.b * 0.04).clamp(0.0, 1.0),
+        ),
+    }
+}
+
+/// Optional neon/glass shadow adapted to `VisualStyle`
+pub fn style_shadow(p: Palette, strong: bool) -> iced::Shadow {
+    match p.style {
+        crate::theme::VisualStyle::Glow => iced::Shadow {
+            color: Color {
+                a: if strong { 0.44 } else { 0.30 },
+                ..p.accent
+            },
+            offset: iced::Vector::new(0.0, 0.0),
+            blur_radius: if strong { 26.0 } else { 18.0 },
+        },
+        crate::theme::VisualStyle::LiquidGlass => iced::Shadow {
+            color: Color {
+                a: if strong { 0.34 } else { 0.22 },
+                ..Color::BLACK
+            },
+            offset: iced::Vector::new(0.0, if strong { 12.0 } else { 8.0 }),
+            blur_radius: if strong { 32.0 } else { 22.0 },
+        },
+        _ => iced::Shadow::default(),
+    }
 }
 
 /// Borderless / ultra-clean tray rim (opaque tinted surface edge, zero bright white dots)
@@ -256,15 +293,39 @@ use crate::app::Message;
 use crate::theme::Palette;
 
 pub fn glass_card_style(p: Palette) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(Color { a: 0.65, ..p.raised })),
-        text_color: Some(p.ink),
-        border: Border {
-            color: panel_rim(p),
-            width: 1.0,
-            radius: 16.0.into(),
-        },
-        ..Default::default()
+    move |_| {
+        let (bg, bw, rad) = match p.style {
+            crate::theme::VisualStyle::LiquidGlass => (
+                Color { a: 0.44, ..p.raised },
+                1.2,
+                20.0,
+            ),
+            crate::theme::VisualStyle::Glow => (
+                Color { a: 0.68, ..p.deep },
+                1.4,
+                18.0,
+            ),
+            crate::theme::VisualStyle::Oled => (
+                Color::from_rgba(0.04, 0.04, 0.05, 0.94),
+                1.0,
+                14.0,
+            ),
+            crate::theme::VisualStyle::Classic => (
+                Color { a: 0.65, ..p.raised },
+                1.0,
+                16.0,
+            ),
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Some(p.ink),
+            border: Border {
+                color: panel_rim(p),
+                width: bw,
+                radius: rad.into(),
+            },
+            shadow: style_shadow(p, false),
+        }
     }
 }
 
@@ -282,15 +343,34 @@ pub fn glass_bar_style(p: Palette) -> impl Fn(&iced::Theme) -> container::Style 
 }
 
 pub fn pill_tray_style(p: Palette) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(Color { a: 0.07, ..p.ink })),
-        text_color: Some(p.ink),
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: 999.0.into(),
-        },
-        ..Default::default()
+    move |_| {
+        let (bg, border_c, bw) = match p.style {
+            crate::theme::VisualStyle::LiquidGlass => (
+                Color { a: 0.14, ..p.ink },
+                Color { a: 0.24, ..p.ink },
+                1.0,
+            ),
+            crate::theme::VisualStyle::Glow => (
+                Color { a: 0.56, ..p.deep },
+                Color { a: 0.65, ..p.accent },
+                1.2,
+            ),
+            _ => (Color { a: 0.07, ..p.ink }, Color::TRANSPARENT, 0.0),
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Some(p.ink),
+            border: Border {
+                color: border_c,
+                width: bw,
+                radius: 999.0.into(),
+            },
+            shadow: if p.style == crate::theme::VisualStyle::Glow {
+                style_shadow(p, false)
+            } else {
+                iced::Shadow::default()
+            },
+        }
     }
 }
 
@@ -339,23 +419,46 @@ pub fn accent_button_style(p: Palette, radius: f32) -> impl Fn(&iced::Theme, but
 
 pub fn subtle_button_style(p: Palette, active: bool, radius: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered);
         let bg = if active {
             Color { a: 0.28, ..p.accent }
-        } else if matches!(status, button::Status::Hovered) {
+        } else if hovered {
             Color { a: 0.18, ..p.ink }
         } else {
-            Color { a: 0.11, ..p.ink }
+            Color {
+                a: match p.style {
+                    crate::theme::VisualStyle::LiquidGlass => 0.14,
+                    crate::theme::VisualStyle::Glow => 0.12,
+                    _ => 0.11,
+                },
+                ..p.ink
+            }
         };
         let fg = if active { p.accent } else { p.ink };
+        let (border_c, bw) = match p.style {
+            crate::theme::VisualStyle::LiquidGlass => (
+                Color { a: if active || hovered { 0.36 } else { 0.20 }, ..p.ink },
+                1.0,
+            ),
+            crate::theme::VisualStyle::Glow => (
+                Color { a: if active || hovered { 0.82 } else { 0.42 }, ..p.accent },
+                1.1,
+            ),
+            _ => (Color::TRANSPARENT, 0.0),
+        };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: fg,
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
+                color: border_c,
+                width: bw,
                 radius: radius.into(),
             },
-            ..Default::default()
+            shadow: if p.style == crate::theme::VisualStyle::Glow && (active || hovered) {
+                style_shadow(p, false)
+            } else {
+                iced::Shadow::default()
+            },
         }
     }
 }

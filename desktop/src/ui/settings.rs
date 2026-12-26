@@ -8,7 +8,7 @@ use crate::app::{ImportTab, Message, Screen, SettingsTab, VortexApp};
 use crate::audio::EQ_PRESETS;
 use crate::config::{GraphicsBackend, HomeLayout, NotchExpand, NotchMode, NotchPosition, RepeatMode};
 use crate::i18n::Language;
-use crate::theme::{Palette, ThemeId, ThemeMode};
+use crate::theme::{Palette, ThemeId, ThemeMode, VisualStyle};
 use crate::ui::backdrop::{HomeLayoutPreviewCanvas, ThemeTileCanvas};
 use crate::ui::{
     accent_button_style, icons, panel_rim, play_circle_style, popover_bg, subtle_button_style,
@@ -1241,43 +1241,91 @@ fn theme_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         p,
     );
 
-    // Selectable Home Screen Layouts right inside Tema too!
-    let mut layout_row = row![].spacing(10);
-    for &hl in HomeLayout::ALL {
-        let active = app.config.home_layout == hl;
-        let preview = canvas(HomeLayoutPreviewCanvas {
-            layout: hl,
-            palette: p,
-            active,
-        })
-        .width(Length::Fill)
-        .height(Length::Fixed(72.0));
-
-        layout_row = layout_row.push(
+    // Visual Style selector (Clásico / Liquid Glass / Glow / OLED)
+    let mut style_row = row![].spacing(8);
+    for &st in VisualStyle::ALL {
+        let active = app.config.visual_style == st;
+        style_row = style_row.push(
             button(
                 column![
-                    preview,
-                    Space::with_height(6),
-                    txt_semi(hl.label())
-                        .size(12)
+                    txt_semi(st.label())
+                        .size(12.5)
                         .color(if active { p.accent } else { p.ink }),
-                    txt(match hl {
-                        HomeLayout::Classic => "Por defecto",
-                        HomeLayout::Bento => "Mosaico",
-                        HomeLayout::Editorial => "Inmersivo",
-                        HomeLayout::Compact => "Lista rápida",
+                    txt(match st {
+                        VisualStyle::Classic => "Equilibrado",
+                        VisualStyle::LiquidGlass => "Cristal líquido",
+                        VisualStyle::Glow => "Bordes neón",
+                        VisualStyle::Oled => "Negro puro",
                     })
                     .size(10.5)
                     .color(p.ink3),
                 ]
                 .align_x(Alignment::Center)
-                .spacing(1),
+                .spacing(2),
             )
             .width(Length::Fill)
-            .padding([6, 6])
-            .style(transparent_row_style(p, active))
-            .on_press(Message::SetHomeLayout(hl)),
+            .padding([10, 8])
+            .style(subtle_button_style(p, active, 12.0))
+            .on_press(Message::SetVisualStyle(st)),
         );
+    }
+
+    let style_card = card_box(
+        column![
+            txt_semi("Estilo visual").size(14).color(p.ink),
+            txt("Cambia el acabado de tarjetas, bordes y brillos en toda la app")
+                .size(12)
+                .color(p.ink3),
+            Space::with_height(10),
+            style_row,
+        ]
+        .spacing(2),
+        p,
+    );
+
+    // Selectable Home Screen Layouts right inside Tema too (2 rows of 3)!
+    let mut layout_col = column![].spacing(8);
+    for chunk in HomeLayout::ALL.chunks(3) {
+        let mut layout_row = row![].spacing(10);
+        for &hl in chunk {
+            let active = app.config.home_layout == hl;
+            let preview = canvas(HomeLayoutPreviewCanvas {
+                layout: hl,
+                palette: p,
+                active,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(72.0));
+
+            layout_row = layout_row.push(
+                button(
+                    column![
+                        preview,
+                        Space::with_height(6),
+                        txt_semi(hl.label())
+                            .size(12)
+                            .color(if active { p.accent } else { p.ink }),
+                        txt(match hl {
+                            HomeLayout::Classic => "Por defecto",
+                            HomeLayout::Bento => "Mosaico",
+                            HomeLayout::Editorial => "Inmersivo",
+                            HomeLayout::Compact => "Lista rápida",
+                            HomeLayout::Aura => "3 paneles + reloj",
+                            HomeLayout::Arcade => "Estilo ritmo",
+                        })
+                        .size(10.5)
+                        .color(p.ink3),
+                    ]
+                    .align_x(Alignment::Center)
+                    .spacing(1),
+                )
+                .width(Length::Fill)
+                .padding([6, 6])
+                .style(transparent_row_style(p, active))
+                .on_press(Message::SetHomeLayout(hl)),
+            );
+        }
+        layout_col = layout_col.push(layout_row);
     }
 
     let layout_card = card_box(
@@ -1287,7 +1335,7 @@ fn theme_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 .size(12)
                 .color(p.ink3),
             Space::with_height(10),
-            layout_row,
+            layout_col,
         ]
         .spacing(2),
         p,
@@ -1442,6 +1490,7 @@ fn theme_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .color(p.ink3),
         Space::with_height(8),
         mode_row,
+        style_card,
         layout_card,
         card_box(
             column![
@@ -1963,7 +2012,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 icons::vortex_logo(38.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.1").size(20).color(p.ink),
+                    txt_bold("Vortex 1.3.0").size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
                     txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)

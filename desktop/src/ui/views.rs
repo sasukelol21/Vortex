@@ -13,7 +13,7 @@ use crate::app::{
 };
 use crate::audio::{EQ_LABELS, EQ_PRESETS};
 use crate::config::{HomeLayout, RecentSearchItem, RepeatMode};
-use crate::theme::{Palette, ThemeId, ThemeMode};
+use crate::theme::{Palette, ThemeId, ThemeMode, VisualStyle};
 use crate::ui::backdrop::{SpectrumCanvas, ThemeTileCanvas};
 use crate::ui::carousel::CoverArc;
 use crate::ui::motion::{self, AnimatedPop, SlidingLensBar};
@@ -381,6 +381,8 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             HomeLayout::Bento => return home_bento_view(app, &discover, p),
             HomeLayout::Editorial => return home_editorial_view(app, &discover, p),
             HomeLayout::Compact => return home_compact_view(app, &discover, p),
+            HomeLayout::Aura => return home_aura_view(app, &discover, p),
+            HomeLayout::Arcade => return home_arcade_view(app, &discover, p),
         }
     }
 
@@ -1550,6 +1552,541 @@ fn home_compact_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette)
         .style(thin_scrollbar_style(p))
         .height(Length::Fill)
         .into()
+}
+
+#[cfg(windows)]
+fn local_clock_and_date() -> (String, String) {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        millis: u16,
+    }
+    extern "system" {
+        fn GetLocalTime(lp: *mut SystemTime);
+    }
+    let mut st = SystemTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millis: 0,
+    };
+    unsafe { GetLocalTime(&mut st) };
+    let days = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+    let months = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    let dow = days.get(st.day_of_week as usize).copied().unwrap_or("Hoy");
+    let mon = months
+        .get(st.month.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or("");
+    (
+        format!("{:02}:{:02}", st.hour, st.minute),
+        format!("{dow}, {} {mon}", st.day),
+    )
+}
+
+#[cfg(not(windows))]
+fn local_clock_and_date() -> (String, String) {
+    ("--:--".into(), String::new())
+}
+
+/// Home Layout #5 ("Aura"): 3 floating dark-glass panels with live clock, circular vinyl cover & Up Next list!
+fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -> Element<'a, Message> {
+    let header = row![
+        icons::sparkles(16.0, p.accent),
+        txt_bold("Aura").size(18).color(p.ink),
+        txt("· After Hours").size(13).color(p.ink3),
+        horizontal_space(),
+        home_layout_switcher(app, p),
+    ]
+    .align_y(Alignment::Center)
+    .spacing(8);
+
+    let (clock_str, date_str) = local_clock_and_date();
+    let hero_track = app.current_track().cloned().or_else(|| discover.first().cloned());
+
+    let left_card = container(
+        column![
+            button(
+                row![
+                    icons::search(13.0, p.ink3),
+                    txt("Buscar…").size(12).color(p.ink3),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(8),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(subtle_button_style(p, false, 10.0))
+            .on_press(Message::FocusSearch),
+            Space::with_height(10),
+            button(
+                row![icons::play(12.0, p.on_accent), txt_semi("Sonando").size(12.5).color(p.on_accent)]
+                    .align_y(Alignment::Center)
+                    .spacing(8),
+            )
+            .width(Length::Fill)
+            .padding([9, 12])
+            .style(accent_button_style(p, 11.0))
+            .on_press(Message::TogglePlayPause),
+            button(
+                row![icons::lyrics(13.0, p.ink2), txt_med("Letras").size(12.5).color(p.ink2)]
+                    .align_y(Alignment::Center)
+                    .spacing(8),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(transparent_row_style(p, false))
+            .on_press(Message::Navigate(Screen::Lyrics)),
+            button(
+                row![icons::library(13.0, p.ink2), txt_med("Biblioteca").size(12.5).color(p.ink2)]
+                    .align_y(Alignment::Center)
+                    .spacing(8),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(transparent_row_style(p, false))
+            .on_press(Message::Navigate(Screen::Library)),
+            button(
+                row![icons::heart(13.0, p.accent, true), txt_med("Me gusta").size(12.5).color(p.ink2)]
+                    .align_y(Alignment::Center)
+                    .spacing(8),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(transparent_row_style(p, false))
+            .on_press(Message::SetLibraryTab(LibraryTab::Liked)),
+            Space::with_height(Length::Fill),
+            txt_bold(clock_str).size(30).color(p.ink),
+            txt(date_str).size(11.5).color(p.ink3),
+        ]
+        .spacing(4)
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(214.0))
+    .height(Length::Fixed(372.0))
+    .padding(16)
+    .style(glass_card_style(p));
+
+    let center_card: Element<'a, Message> = if let Some(tr) = hero_track {
+        let cov = app
+            .current_cover
+            .as_ref()
+            .filter(|_| app.current_track().map(|c| c.id == tr.id).unwrap_or(false))
+            .or_else(|| app.cover_cache.get(&tr.id));
+        let liked = app.liked_ids.contains(&tr.id);
+        let vinyl_ring = container(cover_box(cov, 178.0, 89.0, p))
+            .padding(14)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color { a: 0.72, ..p.deep })),
+                border: Border {
+                    color: Color { a: 0.24, ..p.accent },
+                    width: 2.0,
+                    radius: 105.0.into(),
+                },
+                shadow: iced::Shadow {
+                    color: Color { a: 0.45, ..Color::BLACK },
+                    offset: iced::Vector::new(0.0, 10.0),
+                    blur_radius: 24.0,
+                },
+                ..Default::default()
+            });
+
+        let status_pill = container(
+            txt_semi(if app.is_playing {
+                "● Reproduciendo"
+            } else {
+                "Pausado"
+            })
+            .size(11)
+            .color(if app.is_playing { p.accent } else { p.ink3 }),
+        )
+        .padding([4, 10])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.14, ..p.ink })),
+            border: Border {
+                radius: 999.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        let info_col = column![
+            status_pill,
+            Space::with_height(8),
+            txt_bold(truncate_chars(&tr.title, 30)).size(24).color(p.ink),
+            txt_med(truncate_chars(&tr.artist, 30)).size(15).color(p.ink2),
+            txt(truncate_chars(&tr.album, 32)).size(12).color(p.ink3),
+            Space::with_height(16),
+            row![
+                button(
+                    row![
+                        if app.is_playing {
+                            icons::pause(13.0, p.on_accent)
+                        } else {
+                            icons::play(13.0, p.on_accent)
+                        },
+                        txt_semi(if app.is_playing { "Pausar" } else { "Reproducir" })
+                            .size(12.5)
+                            .color(p.on_accent),
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(7),
+                )
+                .padding([9, 18])
+                .style(accent_button_style(p, 16.0))
+                .on_press(if app.current_track().is_some() {
+                    Message::TogglePlayPause
+                } else {
+                    Message::PlayFromList(discover.to_vec(), 0)
+                }),
+                button(icons::heart(15.0, if liked { p.accent } else { p.ink2 }, liked))
+                    .padding([9, 11])
+                    .style(subtle_button_style(p, liked, 14.0))
+                    .on_press(Message::ToggleLike(tr.clone())),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(8),
+        ]
+        .width(Length::Fill);
+
+        container(
+            row![vinyl_ring, Space::with_width(24), info_col]
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fixed(480.0))
+        .height(Length::Fixed(372.0))
+        .padding(26)
+        .style(glass_card_style(p))
+        .into()
+    } else {
+        container(txt("Reproduce una canción para iniciar Aura").size(14).color(p.ink3))
+            .width(Length::Fixed(480.0))
+            .height(Length::Fixed(372.0))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(glass_card_style(p))
+            .into()
+    };
+
+    let list_src: Vec<TrackItem> = if !app.queue.is_empty() {
+        app.queue.clone()
+    } else {
+        discover.to_vec()
+    };
+    let mut next_col = column![].spacing(4);
+    for (idx, tr) in list_src.iter().take(16).enumerate() {
+        let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
+        let cov = app.cover_cache.get(&tr.id);
+        let play_msg = if !app.queue.is_empty() {
+            Message::PlayQueueIndex(idx)
+        } else {
+            Message::PlayFromList(discover.to_vec(), idx)
+        };
+        next_col = next_col.push(
+            button(
+                row![
+                    cover_box(cov, 34.0, 8.0, p),
+                    column![
+                        txt_med(truncate_chars(&tr.title, 20))
+                            .size(12.5)
+                            .color(if is_cur { p.accent } else { p.ink }),
+                        txt(truncate_chars(&tr.artist, 20)).size(10.5).color(p.ink3),
+                    ]
+                    .spacing(1)
+                    .width(Length::Fill),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(9),
+            )
+            .width(Length::Fill)
+            .padding([5, 6])
+            .style(transparent_row_style(p, is_cur))
+            .on_press(play_msg),
+        );
+    }
+
+    let right_card = container(
+        column![
+            row![
+                icons::queue(13.0, p.accent),
+                txt_semi("A continuación").size(13.5).color(p.ink),
+                horizontal_space(),
+                txt(format!("{}", list_src.len())).size(11).color(p.ink3),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(7),
+            Space::with_height(8),
+            scrollable(next_col)
+                .style(thin_scrollbar_style(p))
+                .height(Length::Fill),
+        ]
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(256.0))
+    .height(Length::Fixed(372.0))
+    .padding(14)
+    .style(glass_card_style(p));
+
+    let trio = container(
+        row![left_card, center_card, right_card]
+            .align_y(Alignment::Center)
+            .spacing(18),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill);
+
+    column![header, trio]
+        .spacing(10)
+        .padding([8, 28])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// Home Layout #6 ("Arcade"): Rhythm-game inspired left player deck + curved osu!-style song banners!
+fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -> Element<'a, Message> {
+    let header = row![
+        icons::music_note(17.0, p.accent),
+        txt_bold("Arcade").size(18).color(p.ink),
+        txt(format!("· {} canciones", discover.len())).size(12.5).color(p.ink3),
+        horizontal_space(),
+        home_layout_switcher(app, p),
+    ]
+    .align_y(Alignment::Center)
+    .spacing(8);
+
+    let hero = app.current_track().cloned().or_else(|| discover.first().cloned());
+    let active_idx = hero
+        .as_ref()
+        .and_then(|h| discover.iter().position(|t| t.id == h.id))
+        .unwrap_or(0);
+
+    let left_deck: Element<'a, Message> = if let Some(tr) = hero {
+        let cov = app
+            .current_cover
+            .as_ref()
+            .filter(|_| app.current_track().map(|c| c.id == tr.id).unwrap_or(false))
+            .or_else(|| app.cover_cache.get(&tr.id));
+        let liked = app.liked_ids.contains(&tr.id);
+
+        let play_big = button(
+            container(
+                txt_bold(if app.is_playing { "PAUSE" } else { "PLAY" })
+                    .size(14)
+                    .color(p.ink),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 14])
+        .style(subtle_button_style(p, app.is_playing, 10.0))
+        .on_press(if app.current_track().is_some() {
+            Message::TogglePlayPause
+        } else {
+            Message::PlayFromList(discover.to_vec(), 0)
+        });
+
+        let arcade_controls = row![
+            button(txt_bold("S").size(12).color(if app.config.shuffle { p.on_accent } else { p.ink2 }))
+                .width(36)
+                .height(34)
+                .padding([6, 0])
+                .style(toggle_accent_button_style(p, app.config.shuffle, 8.0))
+                .on_press(Message::ToggleShuffle),
+            button(txt_bold("RP").size(11).color(if app.config.repeat != RepeatMode::Off { p.on_accent } else { p.ink2 }))
+                .width(38)
+                .height(34)
+                .padding([6, 0])
+                .style(toggle_accent_button_style(p, app.config.repeat != RepeatMode::Off, 8.0))
+                .on_press(Message::CycleRepeat),
+            button(icons::prev(13.0, p.ink))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, false, 8.0))
+                .on_press(Message::PrevTrack),
+            button(icons::next(13.0, p.ink))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, false, 8.0))
+                .on_press(Message::NextTrack),
+            button(icons::heart(13.0, if liked { p.accent } else { p.ink2 }, liked))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, liked, 8.0))
+                .on_press(Message::ToggleLike(tr.clone())),
+            button(icons::lyrics(13.0, p.ink2))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, false, 8.0))
+                .on_press(Message::Navigate(Screen::Lyrics)),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(6);
+
+        container(
+            column![
+                cover_box(cov, 200.0, 14.0, p),
+                Space::with_height(12),
+                txt_bold(truncate_chars(&format!("{} - {}", tr.artist, tr.title), 32))
+                    .size(15)
+                    .color(p.ink),
+                txt(format!("< {} >", if tr.album.is_empty() { &tr.artist } else { &tr.album }))
+                    .size(11.5)
+                    .color(p.ink3),
+                Space::with_height(6),
+                row![
+                    txt(if liked { "♥ Guardada" } else { "♪ Vortex" }).size(11).color(p.accent),
+                    horizontal_space(),
+                    txt(if tr.duration_ms > 0 { format_ms(tr.duration_ms) } else { "--:--".into() })
+                        .size(11)
+                        .color(p.ink3),
+                ]
+                .width(Length::Fill),
+                Space::with_height(14),
+                play_big,
+                Space::with_height(8),
+                arcade_controls,
+            ]
+            .align_x(Alignment::Center)
+            .spacing(2),
+        )
+        .width(Length::Fixed(290.0))
+        .padding(18)
+        .style(glass_card_style(p))
+        .into()
+    } else {
+        Space::with_width(290).into()
+    };
+
+    let mut banners = column![].spacing(10);
+    for (idx, tr) in discover.iter().take(36).enumerate() {
+        let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
+        let dist = (idx as isize - active_idx as isize).unsigned_abs().min(4) as f32;
+        let indent = if is_cur { 0.0 } else { 18.0 + dist * 16.0 };
+        let cov = app.cover_cache.get(&tr.id);
+        let banner_bg = if is_cur {
+            Color {
+                r: (p.raised.r * 0.65 + p.accent.r * 0.35).clamp(0.0, 1.0),
+                g: (p.raised.g * 0.65 + p.accent.g * 0.35).clamp(0.0, 1.0),
+                b: (p.raised.b * 0.65 + p.accent.b * 0.35).clamp(0.0, 1.0),
+                a: 0.92,
+            }
+        } else {
+            Color {
+                r: (p.accent.r * 0.52 + 0.12).clamp(0.0, 1.0),
+                g: (p.accent.g * 0.44 + 0.09).clamp(0.0, 1.0),
+                b: (p.accent.b * 0.28 + 0.04).clamp(0.0, 1.0),
+                a: 0.78,
+            }
+        };
+        let border_c = if is_cur {
+            Color { a: 0.90, ..p.ink }
+        } else {
+            Color { a: 0.55, ..p.accent }
+        };
+
+        let card_btn = button(
+            row![
+                cover_box(cov, 52.0, 8.0, p),
+                column![
+                    txt_bold(format!(
+                        "{}{} - {}",
+                        if is_cur { "♪ " } else { "" },
+                        truncate_chars(&tr.artist, 22),
+                        truncate_chars(&tr.title, 34)
+                    ))
+                    .size(14.5)
+                    .color(Color::WHITE),
+                    txt(format!(
+                        "{}  ·  {}",
+                        truncate_chars(if tr.album.is_empty() { &tr.artist } else { &tr.album }, 28),
+                        if tr.duration_ms > 0 { format_ms(tr.duration_ms) } else { "--:--".into() }
+                    ))
+                    .size(11.5)
+                    .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                ]
+                .spacing(3)
+                .width(Length::Fill),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(12),
+        )
+        .width(Length::Fill)
+        .padding([9, 14])
+        .style(move |_, status| {
+            let hov = matches!(status, button::Status::Hovered);
+            button::Style {
+                background: Some(Background::Color(Color {
+                    a: if hov { (banner_bg.a + 0.10).min(1.0) } else { banner_bg.a },
+                    ..banner_bg
+                })),
+                text_color: Color::WHITE,
+                border: Border {
+                    color: if hov { Color::WHITE } else { border_c },
+                    width: if is_cur { 2.0 } else { 1.2 },
+                    radius: 10.0.into(),
+                },
+                shadow: if is_cur {
+                    iced::Shadow {
+                        color: Color { a: 0.42, ..p.accent },
+                        offset: iced::Vector::new(0.0, 4.0),
+                        blur_radius: 18.0,
+                    }
+                } else {
+                    iced::Shadow::default()
+                },
+            }
+        })
+        .on_press(Message::PlayFromList(discover.to_vec(), idx));
+
+        banners = banners.push(
+            mouse_area(row![Space::with_width(Length::Fixed(indent)), card_btn].width(Length::Fill))
+                .on_right_press(Message::OpenTrackMenu {
+                    track: tr.clone(),
+                    playlist_ctx: None,
+                }),
+        );
+    }
+
+    let right_scroll = scrollable(banners.padding([4, 6]))
+        .id(MAIN_SCROLL_ID.clone())
+        .on_scroll(Message::MainScrolled)
+        .style(thin_scrollbar_style(p))
+        .height(Length::Fill)
+        .width(Length::Fill);
+
+    column![
+        header,
+        row![left_deck, right_scroll]
+            .align_y(Alignment::Start)
+            .spacing(22)
+            .height(Length::Fill),
+    ]
+    .spacing(14)
+    .padding([8, 28])
+    .height(Length::Fill)
+    .into()
 }
 
 pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
@@ -4547,12 +5084,14 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let header = row![
         column![
             txt_bold("Tema").size(28).color(p.ink),
-            txt("Colores de la app, claro u oscuro y 7 variaciones de morado").size(13).color(p.ink3),
+            txt("Estilos visuales (Liquid Glass, Glow, OLED), modo claro/oscuro y 27 paletas de color")
+                .size(13)
+                .color(p.ink3),
         ]
         .spacing(4),
         horizontal_space(),
         button(
-            row![icons::moon(14.0, if app.config.mode == ThemeMode::Dark { p.on_accent } else { p.ink }), text("Oscuro").size(13)]
+            row![icons::moon(14.0, if app.config.mode == ThemeMode::Dark { p.on_accent } else { p.ink }), txt("Oscuro").size(13)]
                 .align_y(Alignment::Center)
                 .spacing(6),
         )
@@ -4560,7 +5099,7 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         .style(toggle_accent_button_style(p, app.config.mode == ThemeMode::Dark, 16.0))
         .on_press(Message::SetThemeMode(ThemeMode::Dark)),
         button(
-            row![icons::sun(14.0, if app.config.mode == ThemeMode::Light { p.on_accent } else { p.ink }), text("Claro").size(13)]
+            row![icons::sun(14.0, if app.config.mode == ThemeMode::Light { p.on_accent } else { p.ink }), txt("Claro").size(13)]
                 .align_y(Alignment::Center)
                 .spacing(6),
         )
@@ -4571,6 +5110,26 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .spacing(8);
 
+    let mut style_row = row![].spacing(10);
+    for &st in VisualStyle::ALL {
+        let active = app.config.visual_style == st;
+        style_row = style_row.push(
+            button(
+                column![
+                    txt_semi(st.label())
+                        .size(14)
+                        .color(if active { p.accent } else { p.ink }),
+                    txt(st.subtitle()).size(11.5).color(p.ink3),
+                ]
+                .spacing(4),
+            )
+            .width(Length::Fill)
+            .padding([12, 14])
+            .style(subtle_button_style(p, active, 14.0))
+            .on_press(Message::SetVisualStyle(st)),
+        );
+    }
+
     let purples: Vec<ThemeId> = ThemeId::ALL.iter().copied().filter(|t| t.is_purple_family()).collect();
     let others: Vec<ThemeId> = ThemeId::ALL.iter().copied().filter(|t| !t.is_purple_family()).collect();
 
@@ -4578,10 +5137,12 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         header,
         container(
             column![
-                txt_semi("Variaciones de morado").size(16).color(p.accent),
-                txt("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
-                Space::with_height(8),
-                theme_tile_grid(&purples, app.config.theme, app.config.mode, p),
+                txt_semi("Estilo visual").size(16).color(p.accent),
+                txt("Aplica Liquid Glass, resplandor Glow o contraste OLED a toda la interfaz")
+                    .size(12)
+                    .color(p.ink3),
+                Space::with_height(10),
+                style_row,
             ]
             .spacing(4),
         )
@@ -4590,9 +5151,24 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         .style(glass_card_style(p)),
         container(
             column![
-                txt_semi("Otros estilos").size(16).color(p.ink),
-                Space::with_height(8),
+                txt_semi("Todos los colores").size(16).color(p.ink),
+                txt("Rojos, corales, dorados, verdes, turquesas, cian, azul cobalto y salvia")
+                    .size(12)
+                    .color(p.ink3),
+                Space::with_height(10),
                 theme_tile_grid(&others, app.config.theme, app.config.mode, p),
+            ]
+            .spacing(4),
+        )
+        .padding(20)
+        .width(Length::Fill)
+        .style(glass_card_style(p)),
+        container(
+            column![
+                txt_semi("Variaciones de morado").size(16).color(p.accent),
+                txt("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
+                Space::with_height(10),
+                theme_tile_grid(&purples, app.config.theme, app.config.mode, p),
             ]
             .spacing(4),
         )
@@ -4668,7 +5244,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.1").size(24).color(p.ink),
+                    txt_bold("Vortex 1.3.0").size(24).color(p.ink),
                     txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),
