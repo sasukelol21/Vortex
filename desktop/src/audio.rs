@@ -1160,26 +1160,110 @@ impl<S: Source<Item = f32>> Source for SoundDspSource<S> {
     }
 }
 
-/// 100% Pure-Rust streaming audio decoder built directly on Symphonia 0.5.
-/// Handles YouTube DASH fragmented MP4 (`ftypdash` / `moof` + `mdat`), AAC, MP3, FLAC, OGG Vorbis,
-/// and WAV natively with accurate seeking and ZERO external `ffmpeg.exe` required!
+/// 100% Pure-Rust decoupled streaming audio decoder built directly on Symphonia 0.5.
+/// Decodes packets on a dedicated background thread into a ~2.0 s pre-decoded PCM buffer
+/// (< 800 KB RAM) so the real-time WASAPI audio callback performs ZERO disk I/O, ZERO decoding,
+/// and ZERO heap allocations — eliminating stutters, pops, and slowdowns under heavy PC load.
 struct SymphoniaPcmSource {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn SymDecoder>,
-    track_id: u32,
+    rx: mpsc::Receiver<Vec<f32>>,
+    stop: Arc<AtomicBool>,
     sample_rate: u32,
-    src_channels: usize,
     total_duration: Option<Duration>,
-    buf: Vec<f32>,
+    cur: Vec<f32>,
     pos: usize,
+    fade_samples: usize,
+    fade_done: usize,
     eof: bool,
+}
+
+impl Drop for SymphoniaPcmSource {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn decode_one_symphonia_chunk(
+    format: &mut Box<dyn FormatReader>,
+    decoder: &mut Box<dyn SymDecoder>,
+    track_id: u32,
+    sbuf_slot: &mut Option<SampleBuffer<f32>>,
+    sample_rate: &mut u32,
+    target_samples: usize,
+) -> (Vec<f32>, bool) {
+    let mut out = Vec::with_capacity(target_samples + 4096);
+    while out.len() < target_samples {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymError::IoError(_)) => return (out, true),
+            Err(SymError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => return (out, true),
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let frames = decoded.frames();
+                if frames == 0 {
+                    continue;
+                }
+                let spec = *decoded.spec();
+                *sample_rate = spec.rate;
+                let ch = spec.channels.count().max(1);
+
+                // Reuse SampleBuffer across packets whenever capacity & spec match (zero per-packet alloc!)
+                let need_new = match sbuf_slot {
+                    Some(sb) => sb.capacity() < frames * ch,
+                    None => true,
+                };
+                if need_new {
+                    *sbuf_slot = Some(SampleBuffer::<f32>::new(frames as u64, spec));
+                }
+                let sbuf = sbuf_slot.as_mut().unwrap();
+                sbuf.copy_interleaved_ref(decoded);
+                let raw = sbuf.samples();
+                if ch == 2 {
+                    out.extend_from_slice(raw);
+                } else if ch == 1 {
+                    out.reserve(raw.len() * 2);
+                    for &s in raw {
+                        out.push(s);
+                        out.push(s);
+                    }
+                } else {
+                    out.reserve(frames * 2);
+                    for frame in raw.chunks_exact(ch) {
+                        out.push(frame[0]);
+                        out.push(frame[1]);
+                    }
+                }
+            }
+            Err(SymError::DecodeError(_)) => continue,
+            Err(SymError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => return (out, true),
+        }
+    }
+    (out, false)
 }
 
 impl SymphoniaPcmSource {
     fn open(path: &std::path::Path, start_ms: u64) -> Result<Self, String> {
         let file = File::open(path)
             .map_err(|e| format!("No se pudo abrir el archivo de audio: {e}"))?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mss = MediaSourceStream::new(
+            Box::new(file),
+            symphonia::core::io::MediaSourceStreamOptions {
+                buffer_len: 64 * 1024,
+            },
+        );
 
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -1207,13 +1291,7 @@ impl SymphoniaPcmSource {
         let track_id = track.id;
         let codec_params = track.codec_params.clone();
 
-        let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
-        let src_channels = codec_params
-            .channels
-            .map(|c| c.count())
-            .unwrap_or(2)
-            .max(1);
-
+        let mut sample_rate = codec_params.sample_rate.unwrap_or(44_100);
         let total_duration = codec_params.n_frames.and_then(|frames| {
             codec_params.time_base.map(|tb| {
                 let t = tb.calc_time(frames);
@@ -1221,7 +1299,7 @@ impl SymphoniaPcmSource {
             })
         });
 
-        let decoder = symphonia::default::get_codecs()
+        let mut decoder = symphonia::default::get_codecs()
             .make(&codec_params, &DecoderOptions::default())
             .map_err(|e| format!("No se pudo inicializar el decodificador de audio: {e}"))?;
 
@@ -1237,94 +1315,64 @@ impl SymphoniaPcmSource {
             );
         }
 
-        let mut src = Self {
-            format,
-            decoder,
+        // Synchronously prime the first ~170 ms chunk so real sample_rate is locked
+        // and the real-time WASAPI audio callback has audio immediately on sample #0.
+        let mut sbuf_slot: Option<SampleBuffer<f32>> = None;
+        let (first_chunk, first_eof) = decode_one_symphonia_chunk(
+            &mut format,
+            &mut decoder,
             track_id,
-            sample_rate,
-            src_channels,
-            total_duration,
-            buf: Vec::new(),
-            pos: 0,
-            eof: false,
-        };
-        // Prime the first packet so we validate decodability & real sample rate/channels up front!
-        src.decode_next_packet();
-        if src.buf.is_empty() && src.eof {
+            &mut sbuf_slot,
+            &mut sample_rate,
+            16_384,
+        );
+        if first_chunk.is_empty() && first_eof {
             return Err("El flujo de audio no contiene muestras reproducibles".into());
         }
-        Ok(src)
-    }
 
-    fn decode_next_packet(&mut self) {
-        self.buf.clear();
-        self.pos = 0;
+        // Bounded channel: 24 chunks × 8192 f32 samples (~85 ms each) ≈ 2.0 seconds buffered ahead!
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(24);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop.clone();
 
-        loop {
-            let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(SymError::IoError(_)) => {
-                    self.eof = true;
-                    return;
-                }
-                Err(SymError::ResetRequired) => {
-                    self.decoder.reset();
-                    continue;
-                }
-                Err(_) => {
-                    self.eof = true;
-                    return;
-                }
-            };
-
-            if packet.track_id() != self.track_id {
-                continue;
-            }
-
-            match self.decoder.decode(&packet) {
-                Ok(decoded) => {
-                    let frames = decoded.frames();
-                    if frames == 0 {
-                        continue;
-                    }
-                    let spec = *decoded.spec();
-                    self.sample_rate = spec.rate;
-                    let ch = spec.channels.count().max(1);
-                    self.src_channels = ch;
-
-                    let mut sbuf = SampleBuffer::<f32>::new(frames as u64, spec);
-                    sbuf.copy_interleaved_ref(decoded);
-                    let raw = sbuf.samples();
-                    if ch == 2 {
-                        self.buf.extend_from_slice(raw);
-                    } else if ch == 1 {
-                        self.buf.reserve(raw.len() * 2);
-                        for &s in raw {
-                            self.buf.push(s);
-                            self.buf.push(s);
+        if !first_eof {
+            let _ = thread::Builder::new()
+                .name("vortex-decoder".into())
+                .spawn(move || {
+                    let mut sr = sample_rate;
+                    while !stop_bg.load(Ordering::Relaxed) {
+                        let (chunk, hit_eof) = decode_one_symphonia_chunk(
+                            &mut format,
+                            &mut decoder,
+                            track_id,
+                            &mut sbuf_slot,
+                            &mut sr,
+                            8_192,
+                        );
+                        if !chunk.is_empty() {
+                            if tx.send(chunk).is_err() {
+                                break;
+                            }
                         }
-                    } else {
-                        self.buf.reserve(frames * 2);
-                        for frame in raw.chunks_exact(ch) {
-                            self.buf.push(frame[0]);
-                            self.buf.push(frame[1]);
+                        if hit_eof {
+                            break;
                         }
                     }
-                    if !self.buf.is_empty() {
-                        return;
-                    }
-                }
-                Err(SymError::DecodeError(_)) => continue,
-                Err(SymError::ResetRequired) => {
-                    self.decoder.reset();
-                    continue;
-                }
-                Err(_) => {
-                    self.eof = true;
-                    return;
-                }
-            }
+                });
         }
+
+        let fade_samples = ((sample_rate as usize * 8) / 1000) * 2;
+        Ok(Self {
+            rx,
+            stop,
+            sample_rate,
+            total_duration,
+            cur: first_chunk,
+            pos: 0,
+            fade_samples: fade_samples.max(2),
+            fade_done: 0,
+            eof: first_eof,
+        })
     }
 }
 
@@ -1333,17 +1381,27 @@ impl Iterator for SymphoniaPcmSource {
 
     #[inline]
     fn next(&mut self) -> Option<f32> {
-        if self.pos >= self.buf.len() {
+        while self.pos >= self.cur.len() {
             if self.eof {
                 return None;
             }
-            self.decode_next_packet();
-            if self.pos >= self.buf.len() {
-                return None;
+            match self.rx.recv() {
+                Ok(next_chunk) => {
+                    self.cur = next_chunk;
+                    self.pos = 0;
+                }
+                Err(_) => {
+                    self.eof = true;
+                    return None;
+                }
             }
         }
-        let s = self.buf[self.pos];
+        let mut s = self.cur[self.pos];
         self.pos += 1;
+        if self.fade_done < self.fade_samples {
+            s *= self.fade_done as f32 / self.fade_samples as f32;
+            self.fade_done += 1;
+        }
         Some(s)
     }
 }
