@@ -4689,16 +4689,40 @@ pub fn queue_panel(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         }
     }
 
-    container(
+    let card = container(
         scrollable(col)
             .style(thin_scrollbar_style(p))
             .height(Length::Fill),
     )
-    .width(296)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .padding(14)
-    .style(glass_bar_style(p))
-    .into()
+    .padding(16)
+    .clip(true)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(crate::ui::popover_bg(p))),
+        border: Border {
+            color: panel_rim(p),
+            width: 1.0,
+            radius: 18.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color { a: 0.42, ..Color::BLACK },
+            offset: iced::Vector::new(0.0, 10.0),
+            blur_radius: 28.0,
+        },
+        ..Default::default()
+    });
+
+    container(card)
+        .width(312)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 14.0,
+            bottom: 16.0,
+            left: 6.0,
+        })
+        .into()
 }
 
 /// Nuvo-style floating bottom Player Island:

@@ -1162,8 +1162,8 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for DrawerSlide<'
             return;
         }
 
-        // Slide smoothly in from the right edge + dissolving frosted veil + subtle accent edge line
-        let slide_dx = (1.0 - e) * 28.0;
+        // Slide floating rounded card smoothly in from the right edge (no rectangular overlay!)
+        let slide_dx = (1.0 - e) * 32.0;
         renderer.with_layer(bounds, |renderer| {
             renderer.with_translation(Vector::new(slide_dx, 0.0), |renderer| {
                 self.content.as_widget().draw(
@@ -1176,34 +1176,6 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for DrawerSlide<'
                     &bounds,
                 );
             });
-
-            let veil_a = (1.0 - e) * 0.72;
-            if veil_a > 0.01 {
-                renderer.fill_quad(
-                    Quad {
-                        bounds,
-                        ..Quad::default()
-                    },
-                    Background::Color(Color { a: veil_a, ..self.bg }),
-                );
-            }
-
-            // Subtle glowing left border accent while sliding
-            let edge_a = (1.0 - e) * 0.45 * e.min(1.0);
-            if edge_a > 0.01 {
-                renderer.fill_quad(
-                    Quad {
-                        bounds: Rectangle {
-                            x: bounds.x,
-                            y: bounds.y,
-                            width: 1.5,
-                            height: bounds.height,
-                        },
-                        ..Quad::default()
-                    },
-                    Background::Color(Color { a: edge_a, ..self.accent }),
-                );
-            }
         });
     }
 }

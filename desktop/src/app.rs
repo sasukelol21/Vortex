@@ -5175,7 +5175,7 @@ impl VortexApp {
             mid = mid.push(motion::DrawerSlide::new(
                 views::queue_panel(self, p),
                 self.queue_anim,
-                296.0,
+                312.0,
                 crate::ui::popover_bg(p),
                 p.accent,
             ));
