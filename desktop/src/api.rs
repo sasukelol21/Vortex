@@ -1857,6 +1857,62 @@ impl CoreClient {
         None
     }
 
+    pub fn styles_pack_path() -> PathBuf {
+        let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
+        base.join("Vortex").join("packs").join("styles-pack.json")
+    }
+
+    pub fn is_styles_pack_installed() -> bool {
+        let p = Self::styles_pack_path();
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            raw.contains("vortex-styles-pack")
+        } else {
+            false
+        }
+    }
+
+    pub async fn download_styles_pack(&self) -> Result<(), String> {
+        let urls = [
+            "https://sasukelol21.github.io/Vortex/packs/styles-pack.json",
+            "https://raw.githubusercontent.com/sasukelol21/Vortex/main/docs/packs/styles-pack.json",
+        ];
+        let mut last_err = String::from("No se pudo conectar con GitHub");
+        for url in urls {
+            match self
+                .http
+                .get(url)
+                .header("User-Agent", "Vortex/1.3.0")
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(txt) = resp.text().await {
+                        if txt.contains("vortex-styles-pack") {
+                            let dest = Self::styles_pack_path();
+                            if let Some(parent) = dest.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            std::fs::write(&dest, txt.as_bytes())
+                                .map_err(|e| format!("No se pudo guardar el pack: {e}"))?;
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(resp) => {
+                    last_err = format!("HTTP {}", resp.status().as_u16());
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                }
+            }
+        }
+        Err(last_err)
+    }
+
+    pub fn uninstall_styles_pack() {
+        let _ = std::fs::remove_file(Self::styles_pack_path());
+    }
+
     pub fn list_offline_stems() -> std::collections::HashSet<String> {
         let mut out = std::collections::HashSet::new();
         let dir = Self::offline_dir();

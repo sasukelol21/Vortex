@@ -1241,51 +1241,96 @@ fn theme_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         p,
     );
 
-    // Visual Style selector (Clásico / Liquid Glass / Glow / OLED)
-    let mut style_row = row![].spacing(8);
-    for &st in VisualStyle::ALL {
-        let active = app.config.visual_style == st;
-        style_row = style_row.push(
-            button(
-                column![
-                    txt_semi(st.label())
-                        .size(12.5)
-                        .color(if active { p.accent } else { p.ink }),
-                    txt(match st {
-                        VisualStyle::Classic => "Equilibrado",
-                        VisualStyle::LiquidGlass => "Cristal líquido",
-                        VisualStyle::Glow => "Bordes neón",
-                        VisualStyle::Oled => "Negro puro",
-                    })
-                    .size(10.5)
-                    .color(p.ink3),
+    // Optional Downloadable Styles Pack (DLC) + Visual Style selector
+    let style_card = if app.styles_pack_installed {
+        let mut style_row = row![].spacing(8);
+        for &st in VisualStyle::ALL {
+            let active = app.config.visual_style == st;
+            style_row = style_row.push(
+                button(
+                    column![
+                        txt_semi(st.label())
+                            .size(12.5)
+                            .color(if active { p.accent } else { p.ink }),
+                        txt(match st {
+                            VisualStyle::Classic => "Equilibrado",
+                            VisualStyle::LiquidGlass => "Cristal líquido",
+                            VisualStyle::Glow => "Bordes neón",
+                            VisualStyle::Oled => "Negro puro",
+                        })
+                        .size(10.5)
+                        .color(p.ink3),
+                    ]
+                    .align_x(Alignment::Center)
+                    .spacing(2),
+                )
+                .width(Length::Fill)
+                .padding([10, 8])
+                .style(subtle_button_style(p, active, 12.0))
+                .on_press(Message::SetVisualStyle(st)),
+            );
+        }
+        card_box(
+            column![
+                row![
+                    txt_semi("Estilo visual (Pack de Estilos ✓)").size(14).color(p.ink),
+                    horizontal_space(),
+                    button(txt_med("Desinstalar pack").size(11).color(Color::from_rgb8(248, 113, 113)))
+                        .padding([4, 10])
+                        .style(subtle_button_style(p, false, 10.0))
+                        .on_press(Message::UninstallStylesPack),
                 ]
-                .align_x(Alignment::Center)
-                .spacing(2),
-            )
-            .width(Length::Fill)
-            .padding([10, 8])
-            .style(subtle_button_style(p, active, 12.0))
-            .on_press(Message::SetVisualStyle(st)),
-        );
-    }
+                .align_y(Alignment::Center),
+                txt("Liquid Glass y Glow pueden consumir un poco más de GPU/RAM.")
+                    .size(11.5)
+                    .color(p.ink3),
+                Space::with_height(10),
+                style_row,
+            ]
+            .spacing(2),
+            p,
+        )
+    } else {
+        card_box(
+            column![
+                txt_semi("Contenido descargable · Pack de Estilos").size(14).color(p.ink),
+                txt("Añade Liquid Glass, Glow, OLED, modos Aura y Arcade, y 10 colores extra. Aviso: puede consumir un poco más de GPU/RAM.")
+                    .size(12)
+                    .color(p.ink3),
+                Space::with_height(10),
+                row![
+                    button(
+                        txt_semi(if app.styles_pack_busy {
+                            "Descargando…"
+                        } else {
+                            "Descargar Pack de Estilos"
+                        })
+                        .size(12)
+                        .color(p.on_accent),
+                    )
+                    .padding([8, 16])
+                    .style(accent_button_style(p, 12.0))
+                    .on_press(Message::DownloadStylesPack),
+                    button(txt_med("Ver en la web / GitHub").size(12).color(p.ink2))
+                        .padding([8, 14])
+                        .style(subtle_button_style(p, false, 12.0))
+                        .on_press(Message::OpenExternalUrl("https://sasukelol21.github.io/Vortex/#packs".into())),
+                ]
+                .spacing(8),
+            ]
+            .spacing(3),
+            p,
+        )
+    };
 
-    let style_card = card_box(
-        column![
-            txt_semi("Estilo visual").size(14).color(p.ink),
-            txt("Cambia el acabado de tarjetas, bordes y brillos en toda la app")
-                .size(12)
-                .color(p.ink3),
-            Space::with_height(10),
-            style_row,
-        ]
-        .spacing(2),
-        p,
-    );
-
-    // Selectable Home Screen Layouts right inside Tema too (2 rows of 3)!
+    // Selectable Home Screen Layouts right inside Tema too!
+    let visible_layouts: Vec<HomeLayout> = HomeLayout::ALL
+        .iter()
+        .copied()
+        .filter(|hl| app.styles_pack_installed || !matches!(hl, HomeLayout::Aura | HomeLayout::Arcade))
+        .collect();
     let mut layout_col = column![].spacing(8);
-    for chunk in HomeLayout::ALL.chunks(3) {
+    for chunk in visible_layouts.chunks(3) {
         let mut layout_row = row![].spacing(10);
         for &hl in chunk {
             let active = app.config.home_layout == hl;

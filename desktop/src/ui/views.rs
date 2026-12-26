@@ -304,14 +304,22 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .spacing(2)
         .padding([2, 6]),
     )
-    .style(move |_| container::Style {
-        background: Some(Background::Color(Color { a: 0.44, ..p.deep })),
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: 18.0.into(),
-        },
-        ..Default::default()
+    .style(move |_| {
+        let (bg, rim, bw) = match p.style {
+            VisualStyle::LiquidGlass => (Color { a: 0.24, ..p.raised }, panel_rim(p), 1.1),
+            VisualStyle::Glow => (Color { a: 0.62, ..p.deep }, panel_rim(p), 1.3),
+            _ => (Color { a: 0.44, ..p.deep }, Color::TRANSPARENT, 0.0),
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: rim,
+                width: bw,
+                radius: 18.0.into(),
+            },
+            shadow: crate::ui::style_shadow(p, false),
+            ..Default::default()
+        }
     });
 
     let drag_left = mouse_area(Space::with_width(Length::Fill).height(34))
@@ -333,6 +341,9 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
 fn home_layout_switcher<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let mut items: Vec<Element<'a, Message>> = Vec::with_capacity(HomeLayout::ALL.len());
     for &hl in HomeLayout::ALL {
+        if !app.styles_pack_installed && matches!(hl, HomeLayout::Aura | HomeLayout::Arcade) {
+            continue;
+        }
         let active = app.config.home_layout == hl;
         items.push(
             button(
@@ -381,8 +392,9 @@ pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             HomeLayout::Bento => return home_bento_view(app, &discover, p),
             HomeLayout::Editorial => return home_editorial_view(app, &discover, p),
             HomeLayout::Compact => return home_compact_view(app, &discover, p),
-            HomeLayout::Aura => return home_aura_view(app, &discover, p),
-            HomeLayout::Arcade => return home_arcade_view(app, &discover, p),
+            HomeLayout::Aura if app.styles_pack_installed => return home_aura_view(app, &discover, p),
+            HomeLayout::Arcade if app.styles_pack_installed => return home_arcade_view(app, &discover, p),
+            _ => {}
         }
     }
 
@@ -1601,7 +1613,7 @@ fn local_clock_and_date() -> (String, String) {
     ("--:--".into(), String::new())
 }
 
-/// Home Layout #5 ("Aura"): 3 floating dark-glass panels with live clock, circular vinyl cover & Up Next list!
+/// Home Layout #5 ("Aura"): 3 large floating dark-glass panels with live clock, true circular vinyl cover & Up Next!
 fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -> Element<'a, Message> {
     let header = row![
         icons::sparkles(16.0, p.accent),
@@ -1620,85 +1632,89 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
         column![
             button(
                 row![
-                    icons::search(13.0, p.ink3),
-                    txt("Buscar…").size(12).color(p.ink3),
+                    icons::search(14.0, p.ink3),
+                    txt("Buscar…").size(13).color(p.ink3),
                 ]
                 .align_y(Alignment::Center)
-                .spacing(8),
+                .spacing(9),
             )
             .width(Length::Fill)
-            .padding([8, 12])
-            .style(subtle_button_style(p, false, 10.0))
+            .padding([10, 14])
+            .style(subtle_button_style(p, false, 12.0))
             .on_press(Message::FocusSearch),
-            Space::with_height(10),
+            Space::with_height(14),
             button(
-                row![icons::play(12.0, p.on_accent), txt_semi("Sonando").size(12.5).color(p.on_accent)]
+                row![icons::play(13.0, p.on_accent), txt_semi("Sonando").size(13.5).color(p.on_accent)]
                     .align_y(Alignment::Center)
-                    .spacing(8),
+                    .spacing(9),
             )
             .width(Length::Fill)
-            .padding([9, 12])
-            .style(accent_button_style(p, 11.0))
+            .padding([11, 14])
+            .style(accent_button_style(p, 12.0))
             .on_press(Message::TogglePlayPause),
             button(
-                row![icons::lyrics(13.0, p.ink2), txt_med("Letras").size(12.5).color(p.ink2)]
+                row![icons::lyrics(14.0, p.ink2), txt_med("Letras").size(13.5).color(p.ink2)]
                     .align_y(Alignment::Center)
-                    .spacing(8),
+                    .spacing(9),
             )
             .width(Length::Fill)
-            .padding([8, 12])
+            .padding([10, 14])
             .style(transparent_row_style(p, false))
             .on_press(Message::Navigate(Screen::Lyrics)),
             button(
-                row![icons::library(13.0, p.ink2), txt_med("Biblioteca").size(12.5).color(p.ink2)]
+                row![icons::library(14.0, p.ink2), txt_med("Biblioteca").size(13.5).color(p.ink2)]
                     .align_y(Alignment::Center)
-                    .spacing(8),
+                    .spacing(9),
             )
             .width(Length::Fill)
-            .padding([8, 12])
+            .padding([10, 14])
             .style(transparent_row_style(p, false))
             .on_press(Message::Navigate(Screen::Library)),
             button(
-                row![icons::heart(13.0, p.accent, true), txt_med("Me gusta").size(12.5).color(p.ink2)]
+                row![icons::heart(14.0, p.accent, true), txt_med("Me gusta").size(13.5).color(p.ink2)]
                     .align_y(Alignment::Center)
-                    .spacing(8),
+                    .spacing(9),
             )
             .width(Length::Fill)
-            .padding([8, 12])
+            .padding([10, 14])
             .style(transparent_row_style(p, false))
             .on_press(Message::SetLibraryTab(LibraryTab::Liked)),
             Space::with_height(Length::Fill),
-            txt_bold(clock_str).size(30).color(p.ink),
-            txt(date_str).size(11.5).color(p.ink3),
+            txt_bold(clock_str).size(38).color(p.ink),
+            txt(date_str).size(13).color(p.ink3),
         ]
-        .spacing(4)
+        .spacing(6)
         .height(Length::Fill),
     )
-    .width(Length::Fixed(214.0))
-    .height(Length::Fixed(372.0))
-    .padding(16)
+    .width(Length::Fixed(256.0))
+    .height(Length::Fixed(480.0))
+    .padding(20)
     .style(glass_card_style(p));
 
     let center_card: Element<'a, Message> = if let Some(tr) = hero_track {
-        let cov = app
-            .current_cover
-            .as_ref()
-            .filter(|_| app.current_track().map(|c| c.id == tr.id).unwrap_or(false))
+        let circ_cov = app
+            .circle_covers
+            .get(&format!("trk:{}", tr.id))
+            .or_else(|| {
+                app.current_cover
+                    .as_ref()
+                    .filter(|_| app.current_track().map(|c| c.id == tr.id).unwrap_or(false))
+            })
             .or_else(|| app.cover_cache.get(&tr.id));
         let liked = app.liked_ids.contains(&tr.id);
-        let vinyl_ring = container(cover_box(cov, 178.0, 89.0, p))
-            .padding(14)
+        let vinyl_ring = container(cover_box(circ_cov, 236.0, 118.0, p))
+            .padding(16)
             .style(move |_| container::Style {
                 background: Some(Background::Color(Color { a: 0.72, ..p.deep })),
                 border: Border {
-                    color: Color { a: 0.24, ..p.accent },
-                    width: 2.0,
-                    radius: 105.0.into(),
+                    color: Color { a: 0.34, ..p.accent },
+                    width: 2.2,
+                    radius: 136.0.into(),
                 },
                 shadow: iced::Shadow {
-                    color: Color { a: 0.45, ..Color::BLACK },
-                    offset: iced::Vector::new(0.0, 10.0),
-                    blur_radius: 24.0,
+                    color: Color { a: 0.48, ..Color::BLACK },
+                    offset: iced::Vector::new(0.0, 12.0),
+                    blur_radius: 28.0,
                 },
                 ..Default::default()
             });
@@ -1709,10 +1725,10 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
             } else {
                 "Pausado"
             })
-            .size(11)
+            .size(12)
             .color(if app.is_playing { p.accent } else { p.ink3 }),
         )
-        .padding([4, 10])
+        .padding([5, 12])
         .style(move |_| container::Style {
             background: Some(Background::Color(Color { a: 0.14, ..p.ink })),
             border: Border {
@@ -1724,58 +1740,58 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
 
         let info_col = column![
             status_pill,
-            Space::with_height(8),
-            txt_bold(truncate_chars(&tr.title, 30)).size(24).color(p.ink),
-            txt_med(truncate_chars(&tr.artist, 30)).size(15).color(p.ink2),
-            txt(truncate_chars(&tr.album, 32)).size(12).color(p.ink3),
-            Space::with_height(16),
+            Space::with_height(12),
+            txt_bold(truncate_chars(&tr.title, 32)).size(28).color(p.ink),
+            txt_med(truncate_chars(&tr.artist, 32)).size(17).color(p.ink2),
+            txt(truncate_chars(&tr.album, 36)).size(13).color(p.ink3),
+            Space::with_height(20),
             row![
                 button(
                     row![
                         if app.is_playing {
-                            icons::pause(13.0, p.on_accent)
+                            icons::pause(14.0, p.on_accent)
                         } else {
-                            icons::play(13.0, p.on_accent)
+                            icons::play(14.0, p.on_accent)
                         },
                         txt_semi(if app.is_playing { "Pausar" } else { "Reproducir" })
-                            .size(12.5)
+                            .size(13.5)
                             .color(p.on_accent),
                     ]
                     .align_y(Alignment::Center)
-                    .spacing(7),
+                    .spacing(8),
                 )
-                .padding([9, 18])
-                .style(accent_button_style(p, 16.0))
+                .padding([11, 22])
+                .style(accent_button_style(p, 18.0))
                 .on_press(if app.current_track().is_some() {
                     Message::TogglePlayPause
                 } else {
                     Message::PlayFromList(discover.to_vec(), 0)
                 }),
-                button(icons::heart(15.0, if liked { p.accent } else { p.ink2 }, liked))
-                    .padding([9, 11])
-                    .style(subtle_button_style(p, liked, 14.0))
+                button(icons::heart(16.0, if liked { p.accent } else { p.ink2 }, liked))
+                    .padding([11, 13])
+                    .style(subtle_button_style(p, liked, 16.0))
                     .on_press(Message::ToggleLike(tr.clone())),
             ]
             .align_y(Alignment::Center)
-            .spacing(8),
+            .spacing(10),
         ]
         .width(Length::Fill);
 
         container(
-            row![vinyl_ring, Space::with_width(24), info_col]
+            row![vinyl_ring, Space::with_width(30), info_col]
                 .align_y(Alignment::Center)
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-        .width(Length::Fixed(480.0))
-        .height(Length::Fixed(372.0))
-        .padding(26)
+        .width(Length::Fixed(616.0))
+        .height(Length::Fixed(480.0))
+        .padding(32)
         .style(glass_card_style(p))
         .into()
     } else {
-        container(txt("Reproduce una canción para iniciar Aura").size(14).color(p.ink3))
-            .width(Length::Fixed(480.0))
-            .height(Length::Fixed(372.0))
+        container(txt("Reproduce una canción para iniciar Aura").size(15).color(p.ink3))
+            .width(Length::Fixed(616.0))
+            .height(Length::Fixed(480.0))
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .style(glass_card_style(p))
@@ -1787,8 +1803,8 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
     } else {
         discover.to_vec()
     };
-    let mut next_col = column![].spacing(4);
-    for (idx, tr) in list_src.iter().take(16).enumerate() {
+    let mut next_col = column![].spacing(6);
+    for (idx, tr) in list_src.iter().take(20).enumerate() {
         let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
         let cov = app.cover_cache.get(&tr.id);
         let play_msg = if !app.queue.is_empty() {
@@ -1799,21 +1815,21 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
         next_col = next_col.push(
             button(
                 row![
-                    cover_box(cov, 34.0, 8.0, p),
+                    cover_box(cov, 42.0, 10.0, p),
                     column![
-                        txt_med(truncate_chars(&tr.title, 20))
-                            .size(12.5)
+                        txt_med(truncate_chars(&tr.title, 22))
+                            .size(13)
                             .color(if is_cur { p.accent } else { p.ink }),
-                        txt(truncate_chars(&tr.artist, 20)).size(10.5).color(p.ink3),
+                        txt(truncate_chars(&tr.artist, 22)).size(11.5).color(p.ink3),
                     ]
-                    .spacing(1)
+                    .spacing(2)
                     .width(Length::Fill),
                 ]
                 .align_y(Alignment::Center)
-                .spacing(9),
+                .spacing(10),
             )
             .width(Length::Fill)
-            .padding([5, 6])
+            .padding([6, 8])
             .style(transparent_row_style(p, is_cur))
             .on_press(play_msg),
         );
@@ -1822,29 +1838,29 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
     let right_card = container(
         column![
             row![
-                icons::queue(13.0, p.accent),
-                txt_semi("A continuación").size(13.5).color(p.ink),
+                icons::queue(14.0, p.accent),
+                txt_semi("A continuación").size(15).color(p.ink),
                 horizontal_space(),
-                txt(format!("{}", list_src.len())).size(11).color(p.ink3),
+                txt(format!("{}", list_src.len())).size(12).color(p.ink3),
             ]
             .align_y(Alignment::Center)
-            .spacing(7),
-            Space::with_height(8),
+            .spacing(8),
+            Space::with_height(10),
             scrollable(next_col)
                 .style(thin_scrollbar_style(p))
                 .height(Length::Fill),
         ]
         .height(Length::Fill),
     )
-    .width(Length::Fixed(256.0))
-    .height(Length::Fixed(372.0))
-    .padding(14)
+    .width(Length::Fixed(308.0))
+    .height(Length::Fixed(480.0))
+    .padding(18)
     .style(glass_card_style(p));
 
     let trio = container(
         row![left_card, center_card, right_card]
             .align_y(Alignment::Center)
-            .spacing(18),
+            .spacing(22),
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -1859,7 +1875,7 @@ fn home_aura_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) ->
         .into()
 }
 
-/// Home Layout #6 ("Arcade"): Rhythm-game inspired left player deck + curved osu!-style song banners!
+/// Home Layout #6 ("Arcade"): Full-screen osu!/rhythm-style top-left player deck (no bottom bar!) + curved song banners!
 fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) -> Element<'a, Message> {
     let header = row![
         icons::music_note(17.0, p.accent),
@@ -1877,6 +1893,7 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
         .and_then(|h| discover.iter().position(|t| t.id == h.id))
         .unwrap_or(0);
 
+    // Full top-left Arcade Player Deck (cover + mini queue side-by-side, scrubber, PLAY/PAUSE, all controls!)
     let left_deck: Element<'a, Message> = if let Some(tr) = hero {
         let cov = app
             .current_cover
@@ -1884,6 +1901,66 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
             .filter(|_| app.current_track().map(|c| c.id == tr.id).unwrap_or(false))
             .or_else(|| app.cover_cache.get(&tr.id));
         let liked = app.liked_ids.contains(&tr.id);
+
+        let mini_src: Vec<TrackItem> = if !app.queue.is_empty() {
+            app.queue.clone()
+        } else {
+            discover.to_vec()
+        };
+        let mut mini_q = column![].spacing(4);
+        for (qi, qtr) in mini_src.iter().take(5).enumerate() {
+            let qcov = app.cover_cache.get(&qtr.id);
+            let qcur = app.current_track().map(|c| c.id == qtr.id).unwrap_or(false);
+            let qmsg = if !app.queue.is_empty() {
+                Message::PlayQueueIndex(qi)
+            } else {
+                Message::PlayFromList(discover.to_vec(), qi)
+            };
+            mini_q = mini_q.push(
+                button(
+                    row![
+                        txt(format!("#{}", qi + 1)).size(10).color(p.ink3).width(18),
+                        cover_box(qcov, 24.0, 12.0, p),
+                        column![
+                            txt_med(truncate_chars(&qtr.title, 18))
+                                .size(10.5)
+                                .color(if qcur { p.accent } else { p.ink }),
+                            txt(truncate_chars(&qtr.artist, 18)).size(9.5).color(p.ink3),
+                        ]
+                        .width(Length::Fill),
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(6),
+                )
+                .width(Length::Fill)
+                .padding([3, 4])
+                .style(transparent_row_style(p, qcur))
+                .on_press(qmsg),
+            );
+        }
+
+        let top_cover_and_queue = row![
+            cover_box(cov, 168.0, 12.0, p),
+            container(mini_q).width(Length::Fill).padding([2, 0]),
+        ]
+        .align_y(Alignment::Start)
+        .spacing(12)
+        .width(Length::Fill);
+
+        let dur_ms = app
+            .duration_ms
+            .or_else(|| app.current_track().map(|t| t.duration_ms).filter(|&d| d > 0))
+            .unwrap_or(tr.duration_ms.max(1));
+        let pos_ms = app.position_ms.min(dur_ms);
+        let scrubber_row = row![
+            txt(format_ms(pos_ms)).size(10.5).color(p.ink3),
+            slider(0.0..=(dur_ms.max(1) as f32), pos_ms as f32, Message::Seek)
+                .width(Length::Fill),
+            txt(format_ms(dur_ms)).size(10.5).color(p.ink3),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(8)
+        .width(Length::Fill);
 
         let play_big = button(
             container(
@@ -1928,12 +2005,24 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
                 .padding(8)
                 .style(subtle_button_style(p, false, 8.0))
                 .on_press(Message::NextTrack),
-            button(icons::heart(13.0, if liked { p.accent } else { p.ink2 }, liked))
+            button(icons::queue(13.0, if app.show_queue { p.accent } else { p.ink2 }))
                 .width(36)
                 .height(34)
                 .padding(8)
-                .style(subtle_button_style(p, liked, 8.0))
-                .on_press(Message::ToggleLike(tr.clone())),
+                .style(subtle_button_style(p, app.show_queue, 8.0))
+                .on_press(Message::ToggleQueue),
+            button(icons::equalizer(13.0, if app.sound_open { p.accent } else { p.ink2 }))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, app.sound_open, 8.0))
+                .on_press(Message::ToggleSoundPopover),
+            button(icons::volume(13.0, if app.config.volume <= 0.005 { Color::from_rgb8(248, 113, 113) } else { p.ink2 }))
+                .width(36)
+                .height(34)
+                .padding(8)
+                .style(subtle_button_style(p, app.config.volume <= 0.005, 8.0))
+                .on_press(Message::ToggleMute),
             button(icons::lyrics(13.0, p.ink2))
                 .width(36)
                 .height(34)
@@ -1942,28 +2031,41 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
                 .on_press(Message::Navigate(Screen::Lyrics)),
         ]
         .align_y(Alignment::Center)
-        .spacing(6);
+        .spacing(5);
 
         container(
             column![
-                cover_box(cov, 200.0, 14.0, p),
-                Space::with_height(12),
-                txt_bold(truncate_chars(&format!("{} - {}", tr.artist, tr.title), 32))
-                    .size(15)
+                top_cover_and_queue,
+                Space::with_height(14),
+                txt_bold(truncate_chars(&format!("{} - {}", tr.artist, tr.title), 38))
+                    .size(16)
                     .color(p.ink),
                 txt(format!("< {} >", if tr.album.is_empty() { &tr.artist } else { &tr.album }))
-                    .size(11.5)
+                    .size(12)
                     .color(p.ink3),
                 Space::with_height(6),
                 row![
-                    txt(if liked { "♥ Guardada" } else { "♪ Vortex" }).size(11).color(p.accent),
+                    button(
+                        row![
+                            icons::heart(12.0, if liked { p.accent } else { p.ink3 }, liked),
+                            txt(if liked { "Guardada" } else { "Me gusta" }).size(11.5).color(if liked { p.accent } else { p.ink3 }),
+                        ]
+                        .align_y(Alignment::Center)
+                        .spacing(5),
+                    )
+                    .padding([3, 8])
+                    .style(ghost_icon_style(p, false, 8.0))
+                    .on_press(Message::ToggleLike(tr.clone())),
                     horizontal_space(),
-                    txt(if tr.duration_ms > 0 { format_ms(tr.duration_ms) } else { "--:--".into() })
+                    txt(format!("Vol {}%", (app.config.volume * 100.0).round() as u32))
                         .size(11)
                         .color(p.ink3),
                 ]
+                .align_y(Alignment::Center)
                 .width(Length::Fill),
-                Space::with_height(14),
+                Space::with_height(8),
+                scrubber_row,
+                Space::with_height(10),
                 play_big,
                 Space::with_height(8),
                 arcade_controls,
@@ -1971,69 +2073,70 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
             .align_x(Alignment::Center)
             .spacing(2),
         )
-        .width(Length::Fixed(290.0))
+        .width(Length::Fixed(388.0))
         .padding(18)
         .style(glass_card_style(p))
         .into()
     } else {
-        Space::with_width(290).into()
+        Space::with_width(388).into()
     };
 
+    // Right osu!-style Curved Song Carousel (playing track is noticeably BIGGER & juts left!)
     let mut banners = column![].spacing(10);
-    for (idx, tr) in discover.iter().take(36).enumerate() {
-        let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
+    for (idx, tr) in discover.iter().take(40).enumerate() {
+        let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false)
+            || (app.current_track().is_none() && idx == 0);
         let dist = (idx as isize - active_idx as isize).unsigned_abs().min(4) as f32;
-        let indent = if is_cur { 0.0 } else { 18.0 + dist * 16.0 };
+        let indent = if is_cur { 0.0 } else { 26.0 + (dist - 1.0).max(0.0) * 24.0 };
         let cov = app.cover_cache.get(&tr.id);
         let banner_bg = if is_cur {
-            Color {
-                r: (p.raised.r * 0.65 + p.accent.r * 0.35).clamp(0.0, 1.0),
-                g: (p.raised.g * 0.65 + p.accent.g * 0.35).clamp(0.0, 1.0),
-                b: (p.raised.b * 0.65 + p.accent.b * 0.35).clamp(0.0, 1.0),
-                a: 0.92,
-            }
+            Color::from_rgba(0.24, 0.28, 0.38, 0.94)
         } else {
             Color {
-                r: (p.accent.r * 0.52 + 0.12).clamp(0.0, 1.0),
-                g: (p.accent.g * 0.44 + 0.09).clamp(0.0, 1.0),
-                b: (p.accent.b * 0.28 + 0.04).clamp(0.0, 1.0),
-                a: 0.78,
+                r: (p.accent.r * 0.50 + 0.16).clamp(0.0, 1.0),
+                g: (p.accent.g * 0.44 + 0.11).clamp(0.0, 1.0),
+                b: (p.accent.b * 0.24 + 0.03).clamp(0.0, 1.0),
+                a: 0.80,
             }
         };
         let border_c = if is_cur {
-            Color { a: 0.90, ..p.ink }
+            Color::from_rgba(0.85, 0.92, 1.0, 0.92)
         } else {
-            Color { a: 0.55, ..p.accent }
+            Color { a: 0.62, ..p.accent }
         };
+
+        let cov_sz = if is_cur { 64.0 } else { 50.0 };
+        let pad_v = if is_cur { 14 } else { 9 };
+        let title_sz = if is_cur { 17 } else { 14 };
 
         let card_btn = button(
             row![
-                cover_box(cov, 52.0, 8.0, p),
+                cover_box(cov, cov_sz, 9.0, p),
                 column![
                     txt_bold(format!(
                         "{}{} - {}",
                         if is_cur { "♪ " } else { "" },
-                        truncate_chars(&tr.artist, 22),
-                        truncate_chars(&tr.title, 34)
+                        truncate_chars(&tr.artist, 24),
+                        truncate_chars(&tr.title, 38)
                     ))
-                    .size(14.5)
+                    .size(title_sz)
                     .color(Color::WHITE),
                     txt(format!(
                         "{}  ·  {}",
-                        truncate_chars(if tr.album.is_empty() { &tr.artist } else { &tr.album }, 28),
+                        truncate_chars(if tr.album.is_empty() { &tr.artist } else { &tr.album }, 30),
                         if tr.duration_ms > 0 { format_ms(tr.duration_ms) } else { "--:--".into() }
                     ))
-                    .size(11.5)
-                    .color(Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                    .size(if is_cur { 12.5 } else { 11.5 })
+                    .color(Color::from_rgba(1.0, 1.0, 1.0, 0.82)),
                 ]
-                .spacing(3)
+                .spacing(4)
                 .width(Length::Fill),
             ]
             .align_y(Alignment::Center)
-            .spacing(12),
+            .spacing(14),
         )
         .width(Length::Fill)
-        .padding([9, 14])
+        .padding([pad_v, 16])
         .style(move |_, status| {
             let hov = matches!(status, button::Status::Hovered);
             button::Style {
@@ -2044,14 +2147,14 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
                 text_color: Color::WHITE,
                 border: Border {
                     color: if hov { Color::WHITE } else { border_c },
-                    width: if is_cur { 2.0 } else { 1.2 },
+                    width: if is_cur { 2.2 } else { 1.3 },
                     radius: 10.0.into(),
                 },
                 shadow: if is_cur {
                     iced::Shadow {
-                        color: Color { a: 0.42, ..p.accent },
-                        offset: iced::Vector::new(0.0, 4.0),
-                        blur_radius: 18.0,
+                        color: Color { a: 0.45, ..p.accent },
+                        offset: iced::Vector::new(0.0, 6.0),
+                        blur_radius: 22.0,
                     }
                 } else {
                     iced::Shadow::default()
@@ -2080,11 +2183,11 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
         header,
         row![left_deck, right_scroll]
             .align_y(Alignment::Start)
-            .spacing(22)
+            .spacing(24)
             .height(Length::Fill),
     ]
-    .spacing(14)
-    .padding([8, 28])
+    .spacing(12)
+    .padding([6, 24])
     .height(Length::Fill)
     .into()
 }
@@ -5110,74 +5213,177 @@ pub fn themes_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .spacing(8);
 
-    let mut style_row = row![].spacing(10);
-    for &st in VisualStyle::ALL {
-        let active = app.config.visual_style == st;
-        style_row = style_row.push(
+    // Optional Downloadable Styles Pack (DLC) card with clear performance notice + GitHub/Web link
+    let dlc_actions: Element<'_, Message> = if app.styles_pack_installed {
+        row![
+            container(txt_semi("Pack instalado ✓").size(12).color(p.accent))
+                .padding([7, 12])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(Color { a: 0.16, ..p.accent })),
+                    border: Border {
+                        color: Color { a: 0.45, ..p.accent },
+                        width: 1.0,
+                        radius: 12.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            button(txt_med("Desinstalar pack").size(12).color(Color::from_rgb8(248, 113, 113)))
+                .padding([7, 14])
+                .style(subtle_button_style(p, false, 12.0))
+                .on_press(Message::UninstallStylesPack),
+            button(txt_med("Ver en la web / GitHub").size(12).color(p.ink2))
+                .padding([7, 14])
+                .style(subtle_button_style(p, false, 12.0))
+                .on_press(Message::OpenExternalUrl("https://sasukelol21.github.io/Vortex/#packs".into())),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(8)
+        .into()
+    } else {
+        row![
             button(
+                txt_semi(if app.styles_pack_busy {
+                    "Descargando pack…"
+                } else {
+                    "Descargar Pack de Estilos (Gratis)"
+                })
+                .size(12.5)
+                .color(p.on_accent),
+            )
+            .padding([9, 18])
+            .style(accent_button_style(p, 14.0))
+            .on_press(Message::DownloadStylesPack),
+            button(txt_med("Ver en la web / GitHub").size(12).color(p.ink2))
+                .padding([9, 14])
+                .style(subtle_button_style(p, false, 14.0))
+                .on_press(Message::OpenExternalUrl("https://sasukelol21.github.io/Vortex/#packs".into())),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(8)
+        .into()
+    };
+
+    let dlc_card = container(
+        column![
+            row![
+                icons::sparkles(16.0, p.accent),
+                txt_semi("Contenido descargable · Pack de Estilos").size(16).color(p.ink),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(8),
+            txt("Desbloquea Liquid Glass, Glow, OLED, los modos de inicio Aura y Arcade, y 10 paletas de color extra.")
+                .size(12.5)
+                .color(p.ink2),
+            txt("Aviso: estos estilos y efectos visuales opcionales pueden consumir un poco más de GPU y RAM que el modo clásico.")
+                .size(11.5)
+                .color(p.ink3),
+            Space::with_height(8),
+            dlc_actions,
+        ]
+        .spacing(4),
+    )
+    .padding(20)
+    .width(Length::Fill)
+    .style(glass_card_style(p));
+
+    let purples: Vec<ThemeId> = ThemeId::ALL.iter().copied().filter(|t| t.is_purple_family()).collect();
+    let base_others: Vec<ThemeId> = ThemeId::ALL
+        .iter()
+        .copied()
+        .filter(|t| !t.is_purple_family() && !t.is_pack_color())
+        .collect();
+    let pack_colors: Vec<ThemeId> = ThemeId::ALL
+        .iter()
+        .copied()
+        .filter(|t| t.is_pack_color())
+        .collect();
+
+    let mut content = column![header, dlc_card].spacing(16).padding([16, 28]);
+
+    if app.styles_pack_installed {
+        let mut style_row = row![].spacing(10);
+        for &st in VisualStyle::ALL {
+            let active = app.config.visual_style == st;
+            style_row = style_row.push(
+                button(
+                    column![
+                        txt_semi(st.label())
+                            .size(14)
+                            .color(if active { p.accent } else { p.ink }),
+                        txt(st.subtitle()).size(11.5).color(p.ink3),
+                    ]
+                    .spacing(4),
+                )
+                .width(Length::Fill)
+                .padding([12, 14])
+                .style(subtle_button_style(p, active, 14.0))
+                .on_press(Message::SetVisualStyle(st)),
+            );
+        }
+
+        content = content.push(
+            container(
                 column![
-                    txt_semi(st.label())
-                        .size(14)
-                        .color(if active { p.accent } else { p.ink }),
-                    txt(st.subtitle()).size(11.5).color(p.ink3),
+                    txt_semi("Estilo visual").size(16).color(p.accent),
+                    txt("Aplica Liquid Glass, resplandor Glow o contraste OLED a toda la interfaz")
+                        .size(12)
+                        .color(p.ink3),
+                    Space::with_height(10),
+                    style_row,
                 ]
                 .spacing(4),
             )
+            .padding(20)
             .width(Length::Fill)
-            .padding([12, 14])
-            .style(subtle_button_style(p, active, 14.0))
-            .on_press(Message::SetVisualStyle(st)),
+            .style(glass_card_style(p)),
+        );
+
+        content = content.push(
+            container(
+                column![
+                    txt_semi("Paletas del Pack de Estilos (10 colores extra)").size(16).color(p.accent),
+                    txt("Rosa Neón, Carmesí, Coral, Atardecer, Oro, Esmeralda, Salvia, Turquesa, Cian y Cobalto")
+                        .size(12)
+                        .color(p.ink3),
+                    Space::with_height(10),
+                    theme_tile_grid(&pack_colors, app.config.theme, app.config.mode, p),
+                ]
+                .spacing(4),
+            )
+            .padding(20)
+            .width(Length::Fill)
+            .style(glass_card_style(p)),
         );
     }
 
-    let purples: Vec<ThemeId> = ThemeId::ALL.iter().copied().filter(|t| t.is_purple_family()).collect();
-    let others: Vec<ThemeId> = ThemeId::ALL.iter().copied().filter(|t| !t.is_purple_family()).collect();
-
-    let content = column![
-        header,
-        container(
-            column![
-                txt_semi("Estilo visual").size(16).color(p.accent),
-                txt("Aplica Liquid Glass, resplandor Glow o contraste OLED a toda la interfaz")
-                    .size(12)
-                    .color(p.ink3),
-                Space::with_height(10),
-                style_row,
-            ]
-            .spacing(4),
+    content = content
+        .push(
+            container(
+                column![
+                    txt_semi("Variaciones de morado").size(16).color(p.accent),
+                    txt("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
+                    Space::with_height(10),
+                    theme_tile_grid(&purples, app.config.theme, app.config.mode, p),
+                ]
+                .spacing(4),
+            )
+            .padding(20)
+            .width(Length::Fill)
+            .style(glass_card_style(p)),
         )
-        .padding(20)
-        .width(Length::Fill)
-        .style(glass_card_style(p)),
-        container(
-            column![
-                txt_semi("Todos los colores").size(16).color(p.ink),
-                txt("Rojos, corales, dorados, verdes, turquesas, cian, azul cobalto y salvia")
-                    .size(12)
-                    .color(p.ink3),
-                Space::with_height(10),
-                theme_tile_grid(&others, app.config.theme, app.config.mode, p),
-            ]
-            .spacing(4),
-        )
-        .padding(20)
-        .width(Length::Fill)
-        .style(glass_card_style(p)),
-        container(
-            column![
-                txt_semi("Variaciones de morado").size(16).color(p.accent),
-                txt("Un aspecto listo para usar en toda la aplicación").size(12).color(p.ink3),
-                Space::with_height(10),
-                theme_tile_grid(&purples, app.config.theme, app.config.mode, p),
-            ]
-            .spacing(4),
-        )
-        .padding(20)
-        .width(Length::Fill)
-        .style(glass_card_style(p)),
-    ]
-    .spacing(16)
-    .padding([16, 28]);
+        .push(
+            container(
+                column![
+                    txt_semi("Otros estilos").size(16).color(p.ink),
+                    Space::with_height(10),
+                    theme_tile_grid(&base_others, app.config.theme, app.config.mode, p),
+                ]
+                .spacing(4),
+            )
+            .padding(20)
+            .width(Length::Fill)
+            .style(glass_card_style(p)),
+        );
 
     scrollable(content)
         .id(MAIN_SCROLL_ID.clone())
@@ -5628,9 +5834,29 @@ pub fn player_bar(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
 
-    let island = stack![scrubber_bg, overlay]
-        .width(Length::Fill)
-        .height(64);
+    let island = container(
+        stack![scrubber_bg, overlay]
+            .width(Length::Fill)
+            .height(64),
+    )
+    .width(Length::Fill)
+    .clip(true)
+    .style(move |_| {
+        let (rim, bw) = match p.style {
+            VisualStyle::LiquidGlass => (panel_rim(p), 1.2),
+            VisualStyle::Glow => (panel_rim(p), 1.5),
+            _ => (Color::TRANSPARENT, 0.0),
+        };
+        container::Style {
+            border: Border {
+                color: rim,
+                width: bw,
+                radius: 18.0.into(),
+            },
+            shadow: crate::ui::style_shadow(p, true),
+            ..Default::default()
+        }
+    });
 
     container(island)
         .width(Length::Fill)

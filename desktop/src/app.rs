@@ -343,6 +343,10 @@ pub enum Message {
     SetTheme(ThemeId),
     SetThemeMode(ThemeMode),
     SetVisualStyle(VisualStyle),
+    DownloadStylesPack,
+    StylesPackDownloaded(Result<(), String>),
+    UninstallStylesPack,
+    OpenExternalUrl(String),
     SetHomeLayout(HomeLayout),
     SetCustomAccent(Option<[u8; 3]>),
     DownloadTool(String),
@@ -597,6 +601,8 @@ pub struct VortexApp {
     pub offline_dl_total: usize,
     pub offline_dl_done: usize,
     pub offline_dl_active: bool,
+    pub styles_pack_installed: bool,
+    pub styles_pack_busy: bool,
     tools_auto_checked: bool,
     pending_share_link: Option<String>,
     pub anim_phase: f32,
@@ -826,6 +832,8 @@ impl VortexApp {
             offline_dl_total: 0,
             offline_dl_done: 0,
             offline_dl_active: false,
+            styles_pack_installed: CoreClient::is_styles_pack_installed(),
+            styles_pack_busy: false,
             tools_auto_checked: false,
             pending_share_link: std::env::args()
                 .skip(1)
@@ -878,12 +886,17 @@ impl VortexApp {
                 },
             );
         }
+        let effective_style = if self.styles_pack_installed {
+            self.config.visual_style
+        } else {
+            VisualStyle::Classic
+        };
         let p = self
             .config
             .theme
             .palette(self.config.mode)
             .with_custom_accent(self.config.custom_accent, self.config.mode)
-            .with_visual_style(self.config.visual_style);
+            .with_visual_style(effective_style);
         iced::Theme::custom(
             format!("Vortex {}", self.config.theme.name()),
             iced::theme::Palette {
@@ -1560,6 +1573,29 @@ impl VortexApp {
             )
         };
 
+        let circ_key = format!("trk:{}", track.id);
+        let circle_task = if self.circle_covers.contains_key(&circ_key) {
+            Task::none()
+        } else {
+            let tr_ci = track.clone();
+            let c_ci = conn.clone();
+            Task::perform(
+                async move {
+                    let api = CoreClient::new(c_ci);
+                    let cov = match api.fetch_cover_bytes(&tr_ci).await {
+                        Some(b) => tokio::task::spawn_blocking(move || {
+                            covers::process_circle_cover_bytes(&b)
+                        })
+                        .await
+                        .ok(),
+                        None => None,
+                    };
+                    (circ_key, cov)
+                },
+                |(id, cov)| Message::CircleCoverLoaded(id, cov),
+            )
+        };
+
         let id_l = track.id.clone();
         let tr_l = track.clone();
         let c_l = conn;
@@ -1573,7 +1609,7 @@ impl VortexApp {
 
         let notch_sync = self.sync_notch_visibility();
 
-        Task::batch([audio_task, cover_task, lyrics_task, notch_sync])
+        Task::batch([audio_task, cover_task, circle_task, lyrics_task, notch_sync])
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
@@ -3806,8 +3842,65 @@ impl VortexApp {
                 Task::none()
             }
             Message::SetVisualStyle(st) => {
+                if st != VisualStyle::Classic && !self.styles_pack_installed {
+                    self.toast = Some("Descarga el Pack de Estilos opcional en Temas para usar este acabado.".into());
+                    return Task::none();
+                }
                 self.config.visual_style = st;
                 self.config.save();
+                Task::none()
+            }
+            Message::DownloadStylesPack => {
+                if self.styles_pack_busy {
+                    return Task::none();
+                }
+                let Some(c) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                self.styles_pack_busy = true;
+                self.toast = Some("Descargando Pack de Estilos desde GitHub…".into());
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(c);
+                        api.download_styles_pack().await
+                    },
+                    Message::StylesPackDownloaded,
+                )
+            }
+            Message::StylesPackDownloaded(res) => {
+                self.styles_pack_busy = false;
+                match res {
+                    Ok(()) => {
+                        self.styles_pack_installed = true;
+                        self.toast = Some("Pack de Estilos instalado — ya puedes usar Liquid Glass, Glow, Aura, Arcade y 10 colores extra.".into());
+                    }
+                    Err(e) => {
+                        self.toast = Some(format!("No se pudo descargar el Pack de Estilos: {e}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::UninstallStylesPack => {
+                CoreClient::uninstall_styles_pack();
+                self.styles_pack_installed = false;
+                self.config.visual_style = VisualStyle::Classic;
+                if matches!(self.config.home_layout, HomeLayout::Aura | HomeLayout::Arcade) {
+                    self.config.home_layout = HomeLayout::Classic;
+                }
+                if self.config.theme.is_pack_color() {
+                    self.config.theme = ThemeId::Violet;
+                }
+                self.config.save();
+                self.toast = Some("Pack de Estilos desinstalado (modo ligero restaurado).".into());
+                Task::none()
+            }
+            Message::OpenExternalUrl(url) => {
+                #[cfg(windows)]
+                {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .spawn();
+                }
                 Task::none()
             }
             Message::SetHomeLayout(layout) => {
@@ -3818,6 +3911,34 @@ impl VortexApp {
                         self.screen_dir = TransitionDir::Rise;
                         self.screen_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
                         self.reset_scroll();
+                    }
+                }
+                if layout == HomeLayout::Aura {
+                    if let Some(hero) = self
+                        .current_track()
+                        .cloned()
+                        .or_else(|| self.discover_pool().into_iter().next())
+                    {
+                        let circ_key = format!("trk:{}", hero.id);
+                        if !self.circle_covers.contains_key(&circ_key) {
+                            if let Some(c) = self.core_conn.clone() {
+                                return Task::perform(
+                                    async move {
+                                        let api = CoreClient::new(c);
+                                        let cov = match api.fetch_cover_bytes(&hero).await {
+                                            Some(b) => tokio::task::spawn_blocking(move || {
+                                                covers::process_circle_cover_bytes(&b)
+                                            })
+                                            .await
+                                            .ok(),
+                                            None => None,
+                                        };
+                                        (circ_key, cov)
+                                    },
+                                    |(id, cov)| Message::CircleCoverLoaded(id, cov),
+                                );
+                            }
+                        }
                     }
                 }
                 Task::none()
@@ -5201,12 +5322,17 @@ impl VortexApp {
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
+        let effective_style = if self.styles_pack_installed {
+            self.config.visual_style
+        } else {
+            VisualStyle::Classic
+        };
         let p = self
             .config
             .theme
             .palette(self.config.mode)
             .with_custom_accent(self.config.custom_accent, self.config.mode)
-            .with_visual_style(self.config.visual_style);
+            .with_visual_style(effective_style);
 
         if self.notch_window == Some(window) {
             return notch::notch_view(self, p);
@@ -5267,7 +5393,14 @@ impl VortexApp {
             ));
         }
 
-        let foreground_base = column![views::top_bar(self, p), mid, views::player_bar(self, p)]
+        let hide_bottom_player =
+            self.screen == Screen::Home && self.config.home_layout == HomeLayout::Arcade;
+        let bottom_bar: Element<'_, Message> = if hide_bottom_player {
+            iced::widget::Space::with_height(0).into()
+        } else {
+            views::player_bar(self, p)
+        };
+        let foreground_base = column![views::top_bar(self, p), mid, bottom_bar]
             .width(Length::Fill)
             .height(Length::Fill);
 

@@ -152,12 +152,12 @@ impl<'a, Message: 'a> From<TopLayer<'a, Message>> for Element<'a, Message> {
 pub fn popover_bg(p: Palette) -> Color {
     match p.style {
         crate::theme::VisualStyle::LiquidGlass => Color::from_rgba(
-            (p.deep.r * 0.65 + p.raised.r * 0.35).clamp(0.0, 1.0),
-            (p.deep.g * 0.65 + p.raised.g * 0.35).clamp(0.0, 1.0),
-            (p.deep.b * 0.65 + p.raised.b * 0.35).clamp(0.0, 1.0),
-            0.78,
+            (p.deep.r * 0.52 + p.raised.r * 0.42 + p.ink.r * 0.06).clamp(0.0, 1.0),
+            (p.deep.g * 0.52 + p.raised.g * 0.42 + p.ink.g * 0.06).clamp(0.0, 1.0),
+            (p.deep.b * 0.52 + p.raised.b * 0.42 + p.ink.b * 0.06).clamp(0.0, 1.0),
+            0.70,
         ),
-        crate::theme::VisualStyle::Oled => Color::from_rgb8(0x09, 0x09, 0x0c),
+        crate::theme::VisualStyle::Oled => Color::from_rgb8(0x08, 0x08, 0x0b),
         _ => Color::from_rgb(
             (p.deep.r * 0.88 + p.raised.r * 0.12).clamp(0.0, 1.0),
             (p.deep.g * 0.88 + p.raised.g * 0.12).clamp(0.0, 1.0),
@@ -169,8 +169,8 @@ pub fn popover_bg(p: Palette) -> Color {
 /// Panel border rim adapted to active `VisualStyle` (specular frosted rim for Liquid Glass, neon accent for Glow!)
 pub fn panel_rim(p: Palette) -> Color {
     match p.style {
-        crate::theme::VisualStyle::LiquidGlass => Color { a: 0.28, ..p.ink },
-        crate::theme::VisualStyle::Glow => Color { a: 0.78, ..p.accent },
+        crate::theme::VisualStyle::LiquidGlass => Color { a: 0.34, ..p.ink },
+        crate::theme::VisualStyle::Glow => Color { a: 0.82, ..p.accent },
         crate::theme::VisualStyle::Oled => Color { a: 0.14, ..p.ink },
         crate::theme::VisualStyle::Classic => Color::from_rgb(
             (p.deep.r * 0.62 + p.raised.r * 0.34 + p.ink.r * 0.04).clamp(0.0, 1.0),
@@ -185,19 +185,19 @@ pub fn style_shadow(p: Palette, strong: bool) -> iced::Shadow {
     match p.style {
         crate::theme::VisualStyle::Glow => iced::Shadow {
             color: Color {
-                a: if strong { 0.44 } else { 0.30 },
+                a: if strong { 0.48 } else { 0.34 },
                 ..p.accent
             },
             offset: iced::Vector::new(0.0, 0.0),
-            blur_radius: if strong { 26.0 } else { 18.0 },
+            blur_radius: if strong { 28.0 } else { 20.0 },
         },
         crate::theme::VisualStyle::LiquidGlass => iced::Shadow {
             color: Color {
-                a: if strong { 0.34 } else { 0.22 },
+                a: if strong { 0.38 } else { 0.26 },
                 ..Color::BLACK
             },
             offset: iced::Vector::new(0.0, if strong { 12.0 } else { 8.0 }),
-            blur_radius: if strong { 32.0 } else { 22.0 },
+            blur_radius: if strong { 34.0 } else { 24.0 },
         },
         _ => iced::Shadow::default(),
     }
@@ -296,13 +296,18 @@ pub fn glass_card_style(p: Palette) -> impl Fn(&iced::Theme) -> container::Style
     move |_| {
         let (bg, bw, rad) = match p.style {
             crate::theme::VisualStyle::LiquidGlass => (
-                Color { a: 0.44, ..p.raised },
-                1.2,
+                Color::from_rgba(
+                    (p.raised.r * 0.75 + p.ink.r * 0.12).clamp(0.0, 1.0),
+                    (p.raised.g * 0.75 + p.ink.g * 0.12).clamp(0.0, 1.0),
+                    (p.raised.b * 0.75 + p.ink.b * 0.12).clamp(0.0, 1.0),
+                    0.34,
+                ),
+                1.25,
                 20.0,
             ),
             crate::theme::VisualStyle::Glow => (
                 Color { a: 0.68, ..p.deep },
-                1.4,
+                1.5,
                 18.0,
             ),
             crate::theme::VisualStyle::Oled => (

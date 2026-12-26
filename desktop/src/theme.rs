@@ -182,6 +182,22 @@ impl ThemeId {
         }
     }
 
+    pub fn is_pack_color(self) -> bool {
+        matches!(
+            self,
+            ThemeId::Rose
+                | ThemeId::Crimson
+                | ThemeId::Coral
+                | ThemeId::Sunset
+                | ThemeId::Gold
+                | ThemeId::Emerald
+                | ThemeId::Sage
+                | ThemeId::Teal
+                | ThemeId::Cyan
+                | ThemeId::Cobalt
+        )
+    }
+
     pub fn is_purple_family(self) -> bool {
         matches!(
             self,
