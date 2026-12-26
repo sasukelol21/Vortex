@@ -1192,8 +1192,17 @@ impl<S: Source<Item = f32>> Iterator for SoundDspSource<S> {
             }
         }
 
-        let out_l = l.clamp(-1.0, 1.0);
-        let out_r = r.clamp(-1.0, 1.0);
+        // Warm analog soft-limiter above 0.92 to prevent harsh digital clipping when boosting EQ bands
+        let soft_limit = |x: f32| -> f32 {
+            let ax = x.abs();
+            if ax <= 0.92 {
+                x
+            } else {
+                x.signum() * (0.92 + 0.08 * ((ax - 0.92) / 0.08).tanh())
+            }
+        };
+        let out_l = soft_limit(l);
+        let out_r = soft_limit(r);
         self.pending_r = Some(out_r);
         Some(out_l)
     }

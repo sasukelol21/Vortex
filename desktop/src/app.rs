@@ -485,6 +485,8 @@ pub struct VortexApp {
     pub sound_width_anim: f32,
     pub eq_display_gains: [f32; 10],
     pub sound_anim: f32,
+    pub sound_tab_anim: f32,
+    pub sound_tab_dir: i8,
     pub palette_anim: f32,
     pub settings_anim: f32,
     pub menu_anim: f32,
@@ -707,6 +709,8 @@ impl VortexApp {
             sound_width_anim: 476.0,
             eq_display_gains: init_eq_bands,
             sound_anim: 1.0,
+            sound_tab_anim: 1.0,
+            sound_tab_dir: 0,
             palette_anim: 1.0,
             settings_anim: 1.0,
             menu_anim: 1.0,
@@ -3439,6 +3443,17 @@ impl VortexApp {
                 Task::none()
             }
             Message::SelectSoundTab(tab) => {
+                if tab != self.sound_tab {
+                    let idx = |t: SoundTab| match t {
+                        SoundTab::Eq => 0i8,
+                        SoundTab::Speed => 1,
+                        SoundTab::Space => 2,
+                        SoundTab::Sleep => 3,
+                        SoundTab::Moments => 4,
+                    };
+                    self.sound_tab_dir = if idx(tab) > idx(self.sound_tab) { 1 } else { -1 };
+                    self.sound_tab_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
+                }
                 self.sound_tab = tab;
                 if tab != SoundTab::Eq && self.eq_bypass {
                     self.eq_bypass = false;
@@ -4616,15 +4631,17 @@ impl VortexApp {
                             self.sound_open = false;
                             self.sound_closing = false;
                         } else {
-                            self.sound_anim = (self.sound_anim - 16.0 / 160.0).max(0.0);
+                            let step_dt = (dt_ms as f32).clamp(1.0, 34.0);
+                            self.sound_anim = (self.sound_anim - step_dt / 180.0).max(0.0);
                             if self.sound_anim <= 0.001 {
                                 self.sound_open = false;
                                 self.sound_closing = false;
                             }
                         }
                     } else {
-                        motion::advance_01(&mut self.sound_anim, 460.0, rm);
+                        motion::advance_01_dt(&mut self.sound_anim, dt_ms as f32, 320.0, rm);
                     }
+                    motion::advance_01_dt(&mut self.sound_tab_anim, dt_ms as f32, 210.0, rm);
                 }
                 // Hover vertical Volume popover animation + 240 ms hover grace timer
                 if self.vol_open {
@@ -4640,14 +4657,15 @@ impl VortexApp {
                             self.vol_open = false;
                             self.vol_closing = false;
                         } else {
-                            self.vol_anim = (self.vol_anim - (dt_ms as f32) / 150.0).max(0.0);
+                            let step_dt = (dt_ms as f32).clamp(1.0, 34.0);
+                            self.vol_anim = (self.vol_anim - step_dt / 140.0).max(0.0);
                             if self.vol_anim <= 0.001 {
                                 self.vol_open = false;
                                 self.vol_closing = false;
                             }
                         }
                     } else {
-                        motion::advance_01(&mut self.vol_anim, 260.0, rm);
+                        motion::advance_01_dt(&mut self.vol_anim, dt_ms as f32, 220.0, rm);
                     }
                 }
                 motion::advance_01(&mut self.palette_anim, 200.0, rm);
@@ -4681,7 +4699,11 @@ impl VortexApp {
                 };
                 let sound_w_target = if self.sound_tab == SoundTab::Eq { 476.0_f32 } else { 426.0 };
                 let home_layout_target = self.config.home_layout.index() as f32;
-                let lens_k = if rm { 1.0 } else { 0.24 };
+                let lens_k = if rm {
+                    1.0
+                } else {
+                    (1.0 - (-16.0_f32 * dt_s).exp()).clamp(0.08, 0.42)
+                };
                 motion::chase(&mut self.top_lens_pos, top_target, lens_k, 0.002);
                 motion::chase(&mut self.lib_lens_pos, lib_target, lens_k, 0.002);
                 motion::chase(&mut self.sound_lens_pos, sound_target, lens_k, 0.002);

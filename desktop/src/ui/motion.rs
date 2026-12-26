@@ -65,13 +65,20 @@ pub fn chase(cur: &mut f32, target: f32, factor: f32, eps: f32) -> bool {
 /// Advance linear 0..=1 animation progress over `duration_ms` at 16ms tick rate
 #[inline]
 pub fn advance_01(progress: &mut f32, duration_ms: f32, reduced_motion: bool) {
+    advance_01_dt(progress, 16.0, duration_ms, reduced_motion);
+}
+
+/// Frame-rate-independent 0..=1 animation progress using actual elapsed `dt_ms`
+#[inline]
+pub fn advance_01_dt(progress: &mut f32, dt_ms: f32, duration_ms: f32, reduced_motion: bool) {
     if *progress >= 1.0 {
         return;
     }
     if reduced_motion || duration_ms <= 1.0 {
         *progress = 1.0;
     } else {
-        *progress = (*progress + 16.0 / duration_ms).min(1.0);
+        let clamped_dt = dt_ms.clamp(1.0, 34.0);
+        *progress = (*progress + clamped_dt / duration_ms).min(1.0);
     }
 }
 
@@ -546,15 +553,17 @@ impl<'a, Message: 'a> From<AnimatedPop<'a, Message>> for Element<'a, Message> {
     }
 }
 
-/// Exact Rust port of Nuvo `Popover.tsx` + `Popover.module.css` (`shell-in` / `shell-out`)!
-/// Expands smoothly UPWARD and OUTWARD from a 44px×2px bottom sliver directly above the anchor
-/// icon until reaching full card size (`cubic-bezier(0.2, 0.7, 0.2, 1.0)`), and collapses back down on close.
+/// Smooth studio popover shell expansion (`shell-in` / `shell-out`):
+/// Expands organically UPWARD and OUTWARD from a sleek pill anchored above the trigger button
+/// with two-axis Apple-style fluid easing, subtle accent border sheen, and a silky dissolving
+/// frosted reveal so controls never jump or clip mid-expansion.
 pub struct ShellExpand<'a, Message> {
     content: Element<'a, Message>,
     progress: f32,
     origin_x_frac: f32,
     bg: Color,
     rim: Color,
+    accent_rim: Option<Color>,
     radius: f32,
 }
 
@@ -573,8 +582,14 @@ impl<'a, Message> ShellExpand<'a, Message> {
             origin_x_frac: origin_x_frac.clamp(0.05, 0.95),
             bg,
             rim,
+            accent_rim: None,
             radius,
         }
+    }
+
+    pub fn with_accent_rim(mut self, accent: Color) -> Self {
+        self.accent_rim = Some(accent);
+        self
     }
 }
 
@@ -666,11 +681,11 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
         use iced::advanced::Renderer as _;
 
         let bounds = layout.bounds();
-        let e = nuvo_ease_out(self.progress);
-        if e <= 0.004 {
+        let raw = self.progress.clamp(0.0, 1.0);
+        if raw <= 0.004 {
             return;
         }
-        if e >= 0.996 {
+        if raw >= 0.996 {
             renderer.with_layer(*viewport, |renderer| {
                 self.content.as_widget().draw(
                     &tree.children[0],
@@ -685,14 +700,20 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
             return;
         }
 
-        // Nuvo `Popover.tsx`: 44px bottom sliver expanding smoothly UPWARD and OUTWARD to full bounds!
-        let start_w = 44.0_f32.min(bounds.width);
-        let cur_w = start_w + (bounds.width - start_w) * e;
-        let cur_h = (2.0 + (bounds.height - 2.0) * e).max(2.0);
+        // Two-axis Apple-style fluid curve: width glides slightly ahead while height rises smoothly
+        let e_w = cubic_bezier(raw, 0.14, 1.0, 0.26, 1.0);
+        let e_h = cubic_bezier(raw, 0.20, 0.96, 0.28, 1.0);
+        let e = e_h;
+
+        let start_w = 64.0_f32.min(bounds.width);
+        let start_h = 20.0_f32.min(bounds.height);
+        let cur_w = start_w + (bounds.width - start_w) * e_w;
+        let cur_h = (start_h + (bounds.height - start_h) * e_h).max(start_h);
         let anchor_x = bounds.x + bounds.width * self.origin_x_frac;
         let cur_x = (anchor_x - cur_w * self.origin_x_frac)
             .clamp(bounds.x, bounds.x + bounds.width - cur_w);
-        let cur_y = bounds.y + bounds.height - cur_h;
+        let lift_y = (1.0 - e) * 10.0;
+        let cur_y = bounds.y + bounds.height - cur_h + lift_y;
         let shell_rect = Rectangle {
             x: cur_x,
             y: cur_y,
@@ -700,18 +721,31 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
             height: cur_h,
         };
         let r = self.radius.min(cur_h * 0.5).min(cur_w * 0.5);
-        let alpha = (e / 0.18).min(1.0);
+        let alpha = cubic_bezier((raw / 0.22).min(1.0), 0.2, 0.8, 0.2, 1.0);
+
+        // Subtle glowing accent rim during expansion that gracefully settles into the crisp rim
+        let rim_color = if let Some(ac) = self.accent_rim {
+            let sheen = ((1.0 - raw) * 0.55).clamp(0.0, 0.55);
+            Color {
+                r: self.rim.r * (1.0 - sheen) + ac.r * sheen,
+                g: self.rim.g * (1.0 - sheen) + ac.g * sheen,
+                b: self.rim.b * (1.0 - sheen) + ac.b * sheen,
+                a: (self.rim.a + sheen * 0.45).min(0.85) * alpha,
+            }
+        } else {
+            Color {
+                a: self.rim.a * alpha,
+                ..self.rim
+            }
+        };
 
         renderer.with_layer(*viewport, |renderer| {
-            // 1. Expanding rounded shell container with soft drop shadow
+            // 1. Expanding rounded frosted shell with soft elevation shadow
             renderer.fill_quad(
                 Quad {
                     bounds: shell_rect,
                     border: Border {
-                        color: Color {
-                            a: self.rim.a * alpha,
-                            ..self.rim
-                        },
+                        color: rim_color,
                         width: 1.0,
                         radius: r.into(),
                     },
@@ -730,29 +764,29 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
                 }),
             );
 
-            // 2. Keep interior hidden while the frosted shell expands (`e < 0.72`), then gently
-            // materialize the contents with a silky dissolving frosted veil (`0.72 -> 1.0`) so
-            // controls NEVER visibly clip or jump mid-expansion!
-            if e > 0.72 && cur_h > 24.0 && cur_w > 40.0 {
-                let reveal = ((e - 0.72) / 0.28).clamp(0.0, 1.0);
+            // 2. Silky content bloom from 46% -> 100% with cubic ease-out dissolving veil + gentle settle
+            if raw > 0.46 && cur_h > 36.0 && cur_w > 60.0 {
+                let reveal = cubic_bezier(((raw - 0.46) / 0.54).clamp(0.0, 1.0), 0.16, 1.0, 0.3, 1.0);
                 let inner_clip = Rectangle {
                     x: shell_rect.x + 1.0,
                     y: shell_rect.y + 1.0,
                     width: (shell_rect.width - 2.0).max(1.0),
                     height: (shell_rect.height - 2.0).max(1.0),
                 };
+                let settle_dy = (1.0 - reveal) * 8.0;
                 renderer.with_layer(inner_clip, |renderer| {
-                    self.content.as_widget().draw(
-                        &tree.children[0],
-                        renderer,
-                        theme,
-                        style,
-                        layout,
-                        cursor,
-                        &inner_clip,
-                    );
-                    // Dissolving frosted veil over interior so text softly fades in after expansion
-                    let veil_a = (1.0 - reveal) * 0.96;
+                    renderer.with_translation(Vector::new(0.0, settle_dy), |renderer| {
+                        self.content.as_widget().draw(
+                            &tree.children[0],
+                            renderer,
+                            theme,
+                            style,
+                            layout,
+                            cursor,
+                            &inner_clip,
+                        );
+                    });
+                    let veil_a = (1.0 - reveal) * 0.94;
                     if veil_a > 0.01 {
                         renderer.fill_quad(
                             Quad {
@@ -772,15 +806,12 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
                 });
             }
 
-            // 3. Razor-sharp expanding rim over top edge
+            // 3. Crisp rim highlight pass over top edge
             renderer.fill_quad(
                 Quad {
                     bounds: shell_rect,
                     border: Border {
-                        color: Color {
-                            a: self.rim.a * alpha,
-                            ..self.rim
-                        },
+                        color: rim_color,
                         width: 1.0,
                         radius: r.into(),
                     },
@@ -794,6 +825,166 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for ShellExpand<'
 
 impl<'a, Message: 'a> From<ShellExpand<'a, Message>> for Element<'a, Message> {
     fn from(w: ShellExpand<'a, Message>) -> Self {
+        Self::new(w)
+    }
+}
+
+/// Smooth horizontal slide + dissolving veil transition for switching tabs inside popovers.
+pub struct TabSlideFade<'a, Message> {
+    content: Element<'a, Message>,
+    progress: f32,
+    dir: i8,
+    bg: Color,
+}
+
+impl<'a, Message> TabSlideFade<'a, Message> {
+    pub fn new(
+        content: impl Into<Element<'a, Message>>,
+        progress: f32,
+        dir: i8,
+        bg: Color,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            progress: progress.clamp(0.0, 1.0),
+            dir,
+            bg,
+        }
+    }
+}
+
+impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TabSlideFade<'a, Message> {
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn layout(&self, tree: &mut Tree, renderer: &iced::Renderer, limits: &Limits) -> Node {
+        self.content
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        self.content.as_widget_mut().on_event(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        )
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content
+            .as_widget()
+            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+
+        if self.progress >= 0.996 || self.dir == 0 {
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+            return;
+        }
+
+        let e = cubic_bezier(self.progress, 0.16, 1.0, 0.3, 1.0);
+        let dx = (1.0 - e) * 18.0 * (self.dir as f32);
+        let bounds = layout.bounds();
+
+        renderer.with_layer(bounds, |renderer| {
+            renderer.with_translation(Vector::new(dx, 0.0), |renderer| {
+                self.content.as_widget().draw(
+                    &tree.children[0],
+                    renderer,
+                    theme,
+                    style,
+                    layout,
+                    cursor,
+                    &bounds,
+                );
+            });
+            let veil_a = (1.0 - e) * 0.72;
+            if veil_a > 0.01 {
+                renderer.fill_quad(
+                    Quad {
+                        bounds,
+                        ..Quad::default()
+                    },
+                    Background::Color(Color { a: veil_a, ..self.bg }),
+                );
+            }
+        });
+    }
+}
+
+impl<'a, Message: 'a> From<TabSlideFade<'a, Message>> for Element<'a, Message> {
+    fn from(w: TabSlideFade<'a, Message>) -> Self {
         Self::new(w)
     }
 }

@@ -15,7 +15,7 @@ use crate::audio::{
     eq_response_db, log_frequencies, EQ_BAND_NAMES, EQ_FREQS, EQ_LABELS, EQ_PRESETS, TEMPO_PRESETS,
 };
 use crate::theme::Palette;
-use crate::ui::motion::{ShellExpand, SlidingLensBar};
+use crate::ui::motion::{ShellExpand, SlidingLensBar, TabSlideFade};
 use crate::ui::{
     format_ms, ghost_icon_style, icons, panel_rim, popover_bg, subtle_button_style,
     thin_scrollbar_style, tray_rim, txt, txt_med, txt_semi, TopLayer,
@@ -185,9 +185,51 @@ impl canvas::Program<Message> for EqCurveCanvas {
         let pad_x = 14.0_f32;
         let inner_w = (w - pad_x * 2.0).max(10.0);
 
-        // 1. Rounded plot background
-        let bg_rect = Path::rounded_rectangle(Point::ORIGIN, Size::new(w, PLOT_HEIGHT), 10.0.into());
-        frame.fill(&bg_rect, Color { a: 0.04, ..p.ink });
+        // 1. Deep theme-tinted studio plot background + crisp subtle rim
+        let bg_rect = Path::rounded_rectangle(Point::ORIGIN, Size::new(w, PLOT_HEIGHT), 12.0.into());
+        frame.fill(&bg_rect, Color { a: 0.78, ..p.deep });
+        frame.stroke(
+            &bg_rect,
+            Stroke::default()
+                .with_width(1.0)
+                .with_color(Color {
+                    a: if self.live { 0.28 } else { 0.12 },
+                    ..p.accent
+                }),
+        );
+
+        // 1b. Studio dB reference grid (+6, 0, -6 dB) and vertical band guides
+        for &db_mark in &[6.0_f32, -6.0_f32] {
+            let gy = y_for_db(db_mark);
+            let gl = Path::line(Point::new(8.0, gy), Point::new(w - 8.0, gy));
+            frame.stroke(
+                &gl,
+                Stroke::default()
+                    .with_width(1.0)
+                    .with_color(Color { a: 0.06, ..p.ink }),
+            );
+        }
+        for &hz in &EQ_FREQS {
+            let gx = pad_x + x_frac(hz) * inner_w;
+            let vl = Path::line(Point::new(gx, 10.0), Point::new(gx, PLOT_HEIGHT - 10.0));
+            frame.stroke(
+                &vl,
+                Stroke::default()
+                    .with_width(1.0)
+                    .with_color(Color { a: 0.045, ..p.ink }),
+            );
+        }
+        for &(db_val, lbl) in &[(12.0_f32, "+12"), (0.0_f32, "0"), (-12.0_f32, "-12")] {
+            frame.fill_text(CanvasText {
+                content: lbl.to_string(),
+                position: Point::new(6.0, y_for_db(db_val)),
+                color: Color { a: 0.36, ..p.ink3 },
+                size: iced::Pixels(8.5),
+                horizontal_alignment: iced::alignment::Horizontal::Left,
+                vertical_alignment: iced::alignment::Vertical::Center,
+                ..CanvasText::default()
+            });
+        }
 
         // 2. Live 2-layer spectrum waves behind the EQ curve (Nuvo EqPanel `waves`)
         let draw_wave = |frame: &mut Frame, bands: &[f32; 16], fill_alpha: f32, stroke_alpha: f32| {
@@ -239,8 +281,8 @@ impl canvas::Program<Message> for EqCurveCanvas {
                 );
             }
         };
-        draw_wave(&mut frame, &self.spectrum_back, 0.11, 0.0);
-        draw_wave(&mut frame, &self.spectrum_front, 0.18, 0.36);
+        draw_wave(&mut frame, &self.spectrum_back, 0.14, 0.0);
+        draw_wave(&mut frame, &self.spectrum_front, 0.24, 0.48);
 
         // 3. Zero-dB center hairline
         let zero_y = y_for_db(0.0);
@@ -249,11 +291,11 @@ impl canvas::Program<Message> for EqCurveCanvas {
             &zero_line,
             Stroke::default()
                 .with_width(1.0)
-                .with_color(Color { a: 0.12, ..p.ink }),
+                .with_color(Color { a: 0.16, ..p.ink }),
         );
 
-        // 4. Exact Nuvo biquad response curve (128 log-spaced points)
-        let curve_color = if self.live { p.ink } else { p.ink3 };
+        // 4. Exact biquad response curve (128 log-spaced points) with glowing theme accent!
+        let curve_color = if self.live { p.accent } else { p.ink3 };
         let freqs = log_frequencies(128, MIN_HZ, MAX_HZ);
         let levels = eq_response_db(&self.gains, &freqs, 48000.0);
         let curve_pts: Vec<Point> = levels
@@ -277,7 +319,7 @@ impl canvas::Program<Message> for EqCurveCanvas {
         frame.fill(
             &area_path,
             Color {
-                a: if self.live { 0.09 } else { 0.04 },
+                a: if self.live { 0.16 } else { 0.05 },
                 ..curve_color
             },
         );
@@ -290,30 +332,48 @@ impl canvas::Program<Message> for EqCurveCanvas {
                 }
             }
         });
+        if self.live {
+            frame.stroke(
+                &line_path,
+                Stroke::default()
+                    .with_width(5.2)
+                    .with_color(Color { a: 0.22, ..p.accent }),
+            );
+        }
         frame.stroke(
             &line_path,
             Stroke::default()
-                .with_width(1.85)
+                .with_width(2.2)
                 .with_color(Color {
-                    a: if self.live { 0.92 } else { 0.45 },
+                    a: if self.live { 0.98 } else { 0.50 },
                     ..curve_color
                 }),
         );
 
-        // 5. 10 interactive circular handles positioned on exact biquad response heights
+        // 5. 10 interactive circular handles with soft glowing accent halo
         let band_levels = eq_response_db(&self.gains, &EQ_FREQS, 48000.0);
         let active_band = state.dragging.or(state.hovered);
-        let handle_fill = popover_bg(p);
+        let handle_fill = p.deep;
         for (i, &hz) in EQ_FREQS.iter().enumerate() {
             let cx = pad_x + x_frac(hz) * inner_w;
             let cy = y_for_db(band_levels[i]);
             let is_active = active_band == Some(i);
-            let r = if is_active { 5.8 } else { 4.5 };
+            let r = if is_active { 6.0 } else { 4.6 };
+            if self.live && (is_active || self.gains[i].abs() > 0.1) {
+                let halo = Path::circle(Point::new(cx, cy), r + 4.0);
+                frame.fill(
+                    &halo,
+                    Color {
+                        a: if is_active { 0.28 } else { 0.14 },
+                        ..p.accent
+                    },
+                );
+            }
             let circle = Path::circle(Point::new(cx, cy), r);
             frame.fill(
                 &circle,
                 if is_active && self.live {
-                    p.ink
+                    p.accent
                 } else {
                     handle_fill
                 },
@@ -321,9 +381,9 @@ impl canvas::Program<Message> for EqCurveCanvas {
             frame.stroke(
                 &circle,
                 Stroke::default()
-                    .with_width(if is_active { 2.1 } else { 1.6 })
+                    .with_width(if is_active { 2.2 } else { 1.8 })
                     .with_color(if self.live {
-                        Color { a: 0.95, ..p.ink }
+                        if is_active { Color::WHITE } else { p.accent }
                     } else {
                         Color { a: 0.55, ..p.ink2 }
                     }),
@@ -404,11 +464,11 @@ fn nuvo_switch<'a>(
     on_toggle: Message,
 ) -> Element<'a, Message> {
     let track_bg = if checked {
-        Color { a: 0.92, ..p.ink }
+        p.accent
     } else {
         Color { a: 0.14, ..p.ink }
     };
-    let knob_color = if checked { p.deep } else { Color { a: 0.92, ..p.ink } };
+    let knob_color = if checked { p.on_accent } else { Color { a: 0.92, ..p.ink } };
     let knob = container(Space::with_width(14).height(14)).style(move |_| container::Style {
         background: Some(Background::Color(knob_color)),
         border: Border {
@@ -466,30 +526,36 @@ fn panel_chip<'a>(
 ) -> Element<'a, Message> {
     let label_str: String = label.into();
     button(txt_med(label_str).size(11.5).color(if pressed {
-        p.ink
+        p.accent
     } else {
         p.ink2
     }))
-    .padding([5, 10])
+    .padding([6, 11])
     .style(move |_, status| {
         let hovered = matches!(status, button::Status::Hovered);
         button::Style {
             background: Some(Background::Color(if pressed {
-                Color { a: 0.18, ..p.ink }
+                Color { a: 0.22, ..p.accent }
             } else if hovered {
                 Color { a: 0.11, ..p.ink }
             } else {
                 Color { a: 0.055, ..p.ink }
             })),
-            text_color: if pressed || hovered { p.ink } else { p.ink2 },
+            text_color: if pressed {
+                p.accent
+            } else if hovered {
+                p.ink
+            } else {
+                p.ink2
+            },
             border: Border {
                 color: if pressed {
-                    Color { a: 0.18, ..p.ink }
+                    Color { a: 0.52, ..p.accent }
                 } else {
-                    Color { a: 0.05, ..p.ink }
+                    Color { a: 0.07, ..p.ink }
                 },
                 width: 1.0,
-                radius: 8.0.into(),
+                radius: 10.0.into(),
             },
             ..Default::default()
         }
@@ -617,12 +683,12 @@ pub fn sound_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, 
             .spacing(2.0)
             .padding(2.0, 3.0)
             .lens_style(
-                Color { a: 0.15, ..p.ink },
-                Color { a: 0.10, ..p.ink },
+                Color { a: 0.22, ..p.accent },
+                Color { a: 0.36, ..p.accent },
                 8.0,
             )
             .tray_style(
-                Color { a: 0.055, ..p.ink },
+                Color { a: 0.06, ..p.ink },
                 tray_rim(p),
                 10.0,
             ),
@@ -631,13 +697,20 @@ pub fn sound_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, 
     .center_x(Length::Fill)
     .into();
 
-    let panel_body: Element<'a, Message> = match tab {
+    let raw_panel_body: Element<'a, Message> = match tab {
         SoundTab::Eq => eq_tab_body(app, p),
         SoundTab::Speed => speed_tab_body(app, p),
         SoundTab::Space => space_tab_body(app, p),
         SoundTab::Sleep => sleep_tab_body(app, p),
         SoundTab::Moments => moments_tab_body(app, p),
     };
+    let panel_body: Element<'a, Message> = TabSlideFade::new(
+        raw_panel_body,
+        app.sound_tab_anim,
+        app.sound_tab_dir,
+        popover_bg(p),
+    )
+    .into();
 
     let card_inner = column![header, segmented_bar, panel_body]
         .spacing(12)
@@ -664,7 +737,7 @@ pub fn sound_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, 
     )
     .on_press(Message::Noop);
 
-    // Expand directly upward and outward from the bottom-right equalizer icon (exact Nuvo `shell-in`!)
+    // Expand organically upward and outward from the bottom-right equalizer icon with accent sheen!
     let expanding_card: Element<'a, Message> = ShellExpand::new(
         card,
         app.sound_anim,
@@ -673,6 +746,7 @@ pub fn sound_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, 
         panel_rim(p),
         18.0,
     )
+    .with_accent_rim(p.accent)
     .into();
 
     // Click-away overlay anchored cleanly bottom-right right above the player bar!
@@ -887,6 +961,33 @@ fn eq_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .into()
 }
 
+fn studio_slider_style(p: Palette) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style {
+    move |_, status| {
+        let active = matches!(status, slider::Status::Hovered | slider::Status::Dragged);
+        slider::Style {
+            rail: slider::Rail {
+                backgrounds: (
+                    Background::Color(p.accent),
+                    Background::Color(Color { a: 0.14, ..p.ink }),
+                ),
+                width: 4.0,
+                border: Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+            },
+            handle: slider::Handle {
+                shape: slider::HandleShape::Circle {
+                    radius: if active { 7.0 } else { 5.8 },
+                },
+                background: Background::Color(if active { Color::WHITE } else { p.accent }),
+                border_width: 1.8,
+                border_color: if active { p.accent } else { Color::WHITE },
+            },
+        }
+    }
+}
+
 fn speed_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let active_preset = app.active_tempo_preset_id();
 
@@ -931,6 +1032,7 @@ fn speed_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .align_y(Alignment::Center),
         slider(0.50..=2.00, app.config.speed, Message::SetSpeed)
             .step(0.05_f32)
+            .style(studio_slider_style(p))
             .width(Length::Fill),
     ]
     .spacing(4);
@@ -949,6 +1051,7 @@ fn speed_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .align_y(Alignment::Center),
         slider(-12.0..=12.0, pitch, Message::SetPitchSemitones)
             .step(0.5_f32)
+            .style(studio_slider_style(p))
             .width(Length::Fill),
     ]
     .spacing(4);
@@ -1012,6 +1115,7 @@ fn speed_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
                 ],
                 slider(0.05..=1.0, app.config.reverb_level, Message::SetReverbLevel)
                     .step(0.05_f32)
+                    .style(studio_slider_style(p))
                     .width(Length::Fill),
             ]
             .spacing(4),
@@ -1073,9 +1177,166 @@ fn speed_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .into()
 }
 
+/// Live 60 FPS Spatial Audio Orbit Radar visualizer for the Espacio (4D/8D/16D) tab!
+struct SpatialOrbitCanvas {
+    time: f32,
+    enabled: bool,
+    preset: &'static str,
+    speed: &'static str,
+    palette: Palette,
+}
+
+impl canvas::Program<Message> for SpatialOrbitCanvas {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let p = self.palette;
+        let w = bounds.width;
+        let h = bounds.height;
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+
+        let bg = Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), 12.0.into());
+        frame.fill(&bg, Color { a: 0.78, ..p.deep });
+        frame.stroke(
+            &bg,
+            Stroke::default().with_width(1.0).with_color(Color {
+                a: if self.enabled { 0.28 } else { 0.12 },
+                ..p.accent
+            }),
+        );
+
+        let rx = (w * 0.34).min(96.0);
+        let ry = (h * 0.34).min(30.0);
+
+        // Orbit guide rings
+        for &(scale, a) in &[(1.0_f32, 0.14_f32), (0.58_f32, 0.08_f32)] {
+            let ring = Path::new(|b| {
+                let steps = 48;
+                for i in 0..=steps {
+                    let ang = (i as f32 / steps as f32) * std::f32::consts::TAU;
+                    let pt = Point::new(cx + ang.cos() * rx * scale, cy + ang.sin() * ry * scale);
+                    if i == 0 {
+                        b.move_to(pt);
+                    } else {
+                        b.line_to(pt);
+                    }
+                }
+            });
+            frame.stroke(
+                &ring,
+                Stroke::default()
+                    .with_width(1.0)
+                    .with_color(Color { a, ..p.ink }),
+            );
+        }
+
+        // Listener head center marker
+        let head = Path::circle(Point::new(cx, cy), 6.0);
+        frame.fill(&head, Color { a: 0.18, ..p.ink });
+        frame.stroke(
+            &head,
+            Stroke::default()
+                .with_width(1.4)
+                .with_color(Color { a: 0.55, ..p.ink2 }),
+        );
+
+        // L / R channel markers
+        for &(lx, lbl) in &[(14.0_f32, "L"), (w - 14.0_f32, "R")] {
+            frame.fill_text(CanvasText {
+                content: lbl.to_string(),
+                position: Point::new(lx, cy),
+                color: Color { a: 0.40, ..p.ink3 },
+                size: iced::Pixels(10.0),
+                horizontal_alignment: iced::alignment::Horizontal::Center,
+                vertical_alignment: iced::alignment::Vertical::Center,
+                ..CanvasText::default()
+            });
+        }
+
+        // Animated glowing orbiting sound source
+        let omega = match self.speed {
+            "slow" => 0.65_f32,
+            "fast" => 2.1_f32,
+            _ => 1.25_f32,
+        };
+        let phase = if self.enabled { self.time * omega } else { 0.4 };
+        let orb_pos = |ph: f32| -> (Point, f32) {
+            match self.preset {
+                "4d" => (Point::new(cx + ph.sin() * rx, cy), 1.0),
+                "16d" => {
+                    let x = cx + ph.cos() * rx;
+                    let y = cy + (ph * 2.0).sin() * ry * 0.92;
+                    let depth = 0.78 + 0.35 * (ph.sin() * 0.5 + 0.5);
+                    (Point::new(x, y), depth)
+                }
+                _ => {
+                    let x = cx + ph.cos() * rx;
+                    let y = cy + ph.sin() * ry;
+                    let depth = 0.8 + 0.3 * (ph.sin() * 0.5 + 0.5);
+                    (Point::new(x, y), depth)
+                }
+            }
+        };
+
+        // Soft luminous trail behind the sound orb
+        if self.enabled {
+            for t in 1..=8 {
+                let (tp, d) = orb_pos(phase - t as f32 * 0.14);
+                let frac = 1.0 - (t as f32 / 9.0);
+                let dot = Path::circle(tp, 3.6 * d * frac);
+                frame.fill(&dot, Color { a: 0.24 * frac, ..p.accent });
+            }
+        }
+
+        let (pt, depth) = orb_pos(phase);
+        let orb_col = if self.enabled { p.accent } else { p.ink3 };
+        if self.enabled {
+            let glow = Path::circle(pt, 12.0 * depth);
+            frame.fill(&glow, Color { a: 0.24, ..p.accent });
+        }
+        let core = Path::circle(pt, 5.2 * depth);
+        frame.fill(&core, orb_col);
+        frame.stroke(
+            &core,
+            Stroke::default().with_width(1.6).with_color(Color::WHITE),
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
 fn space_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let cur_preset = app.config.moving_preset.as_str();
     let cur_speed = app.config.moving_speed.as_str();
+    let preset_static = match cur_preset {
+        "4d" => "4d",
+        "16d" => "16d",
+        _ => "8d",
+    };
+    let speed_static = match cur_speed {
+        "slow" => "slow",
+        "fast" => "fast",
+        _ => "medium",
+    };
+
+    let radar = Canvas::new(SpatialOrbitCanvas {
+        time: app.anim_phase,
+        enabled: app.config.moving_enabled,
+        preset: preset_static,
+        speed: speed_static,
+        palette: p,
+    })
+    .width(Length::Fill)
+    .height(Length::Fixed(86.0));
 
     let paths = row![
         panel_chip("4D", cur_preset == "4d", p, Message::SetMovingPreset("4d".into())),
@@ -1105,6 +1366,7 @@ fn space_tab_body<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     .spacing(6);
 
     column![
+        radar,
         paths,
         txt(path_desc).size(12).color(p.ink2),
         divider,
