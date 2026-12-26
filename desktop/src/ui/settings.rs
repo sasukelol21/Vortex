@@ -1920,7 +1920,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 icons::vortex_logo(38.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.1.0").size(20).color(p.ink),
+                    txt_bold("Vortex 1.1.1").size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
                     txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)
