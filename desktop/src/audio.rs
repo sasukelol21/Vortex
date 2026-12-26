@@ -265,6 +265,9 @@ pub struct SharedEq {
     pub spectrum_active: AtomicBool,
     spectrum: [AtomicU32; 16],
     clipping: AtomicBool,
+    // Optional sub-bass envelope (<135 Hz) driving the reactive aurora shader (0% CPU when off!)
+    pub bass_reactive: AtomicBool,
+    bass_energy: AtomicU32,
 }
 
 impl SharedEq {
@@ -286,6 +289,8 @@ impl SharedEq {
             spectrum_active: AtomicBool::new(false),
             spectrum: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             clipping: AtomicBool::new(false),
+            bass_reactive: AtomicBool::new(true),
+            bass_energy: AtomicU32::new(0.0_f32.to_bits()),
         }
     }
 
@@ -340,6 +345,17 @@ impl SharedEq {
 
     pub fn set_spectrum_active(&self, on: bool) {
         self.spectrum_active.store(on, Ordering::Relaxed);
+    }
+
+    pub fn set_bass_reactive(&self, on: bool) {
+        self.bass_reactive.store(on, Ordering::Relaxed);
+        if !on {
+            self.bass_energy.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub fn read_bass_energy(&self) -> f32 {
+        f32::from_bits(self.bass_energy.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 
     pub fn read_spectrum(&self) -> ([f32; 16], bool) {
@@ -947,6 +963,10 @@ struct SoundDspSource<S> {
     spec_alphas: [f32; 16],
     spec_acc: [f32; 16],
     clip_seen: bool,
+    // Ultra-light 1-pole <135 Hz sub-bass envelope follower for reactive aurora
+    bass_lp: f32,
+    bass_alpha: f32,
+    bass_acc: f32,
 }
 
 impl<S: Source<Item = f32>> SoundDspSource<S> {
@@ -978,6 +998,12 @@ impl<S: Source<Item = f32>> SoundDspSource<S> {
             spec_alphas,
             spec_acc: [0.0; 16],
             clip_seen: false,
+            bass_lp: 0.0,
+            bass_alpha: {
+                let w = 2.0 * PI * 135.0;
+                (w / (w + sample_rate)).clamp(0.005, 0.25)
+            },
+            bass_acc: 0.0,
         };
         s.rebuild_eq(gains);
         s
@@ -1036,9 +1062,24 @@ impl<S: Source<Item = f32>> Iterator for SoundDspSource<S> {
         let moving_on = self.eq.moving_enabled.load(Ordering::Relaxed);
         let fade = f32::from_bits(self.eq.sleep_fade.load(Ordering::Relaxed));
         let spec_on = self.eq.spectrum_active.load(Ordering::Relaxed);
+        let bass_on = self.eq.bass_reactive.load(Ordering::Relaxed);
 
-        // Zero-overhead fast path when all DSP effects & EQ spectrum are inactive!
+        // Zero-overhead fast path when all DSP effects, EQ spectrum & bass pulse are inactive!
         if !eq_live && !unlinked_pitch && !rev_on && !moving_on && self.moving.wet_mix < 1e-4 && fade >= 0.999 && !spec_on {
+            if bass_on {
+                let mono = (l + r) * 0.5;
+                self.bass_lp += (mono - self.bass_lp) * self.bass_alpha;
+                let e = self.bass_lp.abs();
+                if e > self.bass_acc {
+                    self.bass_acc = e;
+                }
+                self.frame_counter = self.frame_counter.wrapping_add(1);
+                if self.frame_counter & 255 == 0 {
+                    let norm = (self.bass_acc * 2.8).clamp(0.0, 1.0).powf(1.25);
+                    self.eq.bass_energy.store(norm.to_bits(), Ordering::Relaxed);
+                    self.bass_acc *= 0.35;
+                }
+            }
             self.pending_r = Some(r);
             return Some(l);
         }
@@ -1108,6 +1149,19 @@ impl<S: Source<Item = f32>> Iterator for SoundDspSource<S> {
 
         // 16-band spectrum & clip telemetry runs ONLY while the EQ popover is open!
         self.frame_counter = self.frame_counter.wrapping_add(1);
+        if bass_on {
+            let mono = (l + r) * 0.5;
+            self.bass_lp += (mono - self.bass_lp) * self.bass_alpha;
+            let e = self.bass_lp.abs();
+            if e > self.bass_acc {
+                self.bass_acc = e;
+            }
+            if self.frame_counter & 255 == 0 {
+                let norm = (self.bass_acc * 2.8).clamp(0.0, 1.0).powf(1.25);
+                self.eq.bass_energy.store(norm.to_bits(), Ordering::Relaxed);
+                self.bass_acc *= 0.35;
+            }
+        }
         if spec_on {
             if l.abs() > 0.985 || r.abs() > 0.985 {
                 self.clip_seen = true;

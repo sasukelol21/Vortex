@@ -11,6 +11,7 @@ pub struct AuroraShader {
     pub mode: ThemeMode,
     pub time: f32,
     pub cover_tint: Color,
+    pub bass_pulse: f32,
 }
 
 impl<Message> Program<Message> for AuroraShader {
@@ -35,7 +36,7 @@ impl<Message> Program<Message> for AuroraShader {
                 p.deep.r,
                 p.deep.g,
                 p.deep.b,
-                1.0,
+                self.bass_pulse.clamp(0.0, 1.0),
                 p.field.r,
                 p.field.g,
                 p.field.b,
@@ -160,6 +161,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t = time * 0.11;
 
     let deep = srgb_to_lin(u.col_deep.rgb);
+    let bass = clamp(u.col_deep.w, 0.0, 1.0);
     let field = srgb_to_lin(u.col_field.rgb);
     let accent = srgb_to_lin(u.col_accent.rgb);
     let cover_lin = srgb_to_lin(u.col_cover.rgb);
@@ -190,8 +192,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let r3 = ribbon(p, t * 1.15, 9.7, 0.51, 0.06, dark);
     sky = sky + mix(tone_c, tone_a, 0.5) * (r3.val * 0.44);
 
-    // Soft central halo right behind the Discover carousel
-    let pool = exp(-length((p - vec2<f32>(0.0, 0.68)) * vec2<f32>(0.9, 1.8)) * 2.4) * 0.30;
+    // Soft central halo right behind the Discover carousel (pulses gently with bass!)
+    let pool = exp(-length((p - vec2<f32>(0.0, 0.68)) * vec2<f32>(0.9, 1.8)) * 2.4) * (0.30 + bass * 0.28);
     sky = sky + tone_a * pool;
 
     // Smooth atmospheric mist clouds (WGSL strict low < high smoothstep!)
@@ -216,8 +218,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let edge = 0.14 + 0.025 * sin(p.x * 2.1 + t * 4.5) + 0.012 * sin(p.x * 5.3 - t * 3.5);
     let fade = smoothstep(edge - 0.12, edge + 0.16, uv.y);
 
-    let aurora_strength = select(0.22, 0.44, dark > 0.5);
-    let mist_strength = select(0.09, 0.17, dark > 0.5);
+    let aurora_strength = select(0.22, 0.44, dark > 0.5) * (1.0 + bass * 0.48);
+    let mist_strength = select(0.09, 0.17, dark > 0.5) * (1.0 + bass * 0.32);
 
     var out_col = base_col;
     out_col = out_col + sky * fade * aurora_strength;
@@ -368,12 +370,14 @@ pub fn aurora_backdrop<'a, Message: 'a>(
     mode: ThemeMode,
     time: f32,
     cover_tint: Color,
+    bass_pulse: f32,
 ) -> iced::Element<'a, Message> {
     shader::Shader::new(AuroraShader {
         palette,
         mode,
         time,
         cover_tint,
+        bass_pulse,
     })
     .width(iced::Length::Fill)
     .height(iced::Length::Fill)

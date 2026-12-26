@@ -261,6 +261,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub aurora_enabled: bool,
     #[serde(default = "default_true")]
+    pub aurora_bass_reactive: bool,
+    #[serde(default = "default_true")]
     pub cover_tint_enabled: bool,
     #[serde(default)]
     pub crossfade_sec: u8,
@@ -365,6 +367,7 @@ impl Default for AppConfig {
             eq_bands: [0.0; 10],
             reduced_motion: false,
             aurora_enabled: true,
+            aurora_bass_reactive: true,
             cover_tint_enabled: true,
             crossfade_sec: 0,
             normalize_volume: true,

@@ -1552,6 +1552,21 @@ fn background_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 Space::with_height(10),
                 row![
                     column![
+                        txt_semi("Aurora reactiva a los graves").size(14).color(p.ink),
+                        txt("El brillo del fondo pulsa suavemente al ritmo real de la música")
+                            .size(12)
+                            .color(p.ink3),
+                    ]
+                    .width(Length::Fill),
+                    button(txt_med(if app.config.aurora_bass_reactive { "Activado" } else { "Desactivado" }).size(12))
+                        .padding([6, 14])
+                        .style(toggle_accent_button_style(p, app.config.aurora_bass_reactive, 14.0))
+                        .on_press(Message::ToggleAuroraBassReactive),
+                ]
+                .align_y(Alignment::Center),
+                Space::with_height(10),
+                row![
+                    column![
                         txt_semi("Tinte dinámico de portada").size(14).color(p.ink),
                         txt("Adapta suavemente el color de la aurora y la barra a la portada actual")
                             .size(12)
@@ -1920,7 +1935,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 icons::vortex_logo(38.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.1.1").size(20).color(p.ink),
+                    txt_bold("Vortex 1.2.0").size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
                     txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)

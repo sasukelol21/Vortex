@@ -3942,6 +3942,15 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             .padding([8, 14])
             .style(subtle_button_style(p, false, 16.0))
             .on_press(Message::ReloadLyrics),
+            Space::with_height(8),
+            button(
+                row![icons::lyrics(14.0, p.on_accent), txt_semi("Pantalla completa").size(12.5).color(p.on_accent)]
+                    .align_y(Alignment::Center)
+                    .spacing(7),
+            )
+            .padding([9, 16])
+            .style(accent_button_style(p, 16.0))
+            .on_press(Message::ToggleFullscreenLyrics),
         ]
         .align_x(Alignment::Center)
         .width(290)
@@ -4027,6 +4036,243 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     .padding([16, 28])
     .height(Length::Fill)
     .into()
+}
+
+/// Immersive Full-Screen Karaoke / 2nd-Monitor Synced Lyrics Stage over the live bass-reactive aurora
+pub fn fullscreen_lyrics_overlay(app: &VortexApp, p: Palette) -> Element<'_, Message> {
+    let top_bar = mouse_area(
+        row![
+            row![
+                icons::vortex_logo(22.0, p.accent),
+                txt_bold("Vortex").size(14).color(p.ink),
+                txt("· Modo Letras").size(13).color(p.ink3),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            Space::with_width(Length::Fill),
+            button(
+                txt_med("Salir (Esc)").size(12.5).color(p.ink),
+            )
+            .padding([8, 16])
+            .style(subtle_button_style(p, false, 16.0))
+            .on_press(Message::ToggleFullscreenLyrics),
+        ]
+        .padding([16, 28])
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::WindowDrag);
+
+    let dur_ms = app
+        .duration_ms
+        .or_else(|| app.current_track().map(|t| t.duration_ms).filter(|&d| d > 0))
+        .unwrap_or(1)
+        .max(1);
+    let pos_ms = app.position_ms.min(dur_ms);
+
+    let left_stage: Element<'_, Message> = if let Some(tr) = app.current_track() {
+        let cover = app.current_cover.as_ref().or_else(|| app.cover_cache.get(&tr.id));
+        let liked = app.is_liked(&tr.id);
+        column![
+            cover_box(cover, 286.0, 24.0, p),
+            Space::with_height(20),
+            txt_bold(&tr.title).size(24).color(p.ink),
+            txt_med(&tr.artist).size(15).color(p.accent),
+            Space::with_height(16),
+            slider(0.0_f32..=(dur_ms as f32), pos_ms as f32, Message::Seek)
+                .width(Length::Fixed(286.0)),
+            row![
+                txt(format_ms(pos_ms)).size(11.5).color(p.ink3),
+                Space::with_width(Length::Fill),
+                txt(format_ms(dur_ms)).size(11.5).color(p.ink3),
+            ]
+            .width(Length::Fixed(286.0)),
+            Space::with_height(14),
+            row![
+                button(icons::heart(16.0, if liked { p.accent } else { p.ink2 }, liked))
+                    .width(40)
+                    .height(40)
+                    .padding(10)
+                    .style(subtle_button_style(p, liked, 20.0))
+                    .on_press(Message::ToggleLike(tr.clone())),
+                button(icons::prev(18.0, p.ink))
+                    .width(44)
+                    .height(44)
+                    .padding(12)
+                    .style(subtle_button_style(p, false, 22.0))
+                    .on_press(Message::PrevTrack),
+                button(if app.is_playing {
+                    icons::pause(22.0, p.on_accent)
+                } else {
+                    icons::play(22.0, p.on_accent)
+                })
+                .width(56)
+                .height(56)
+                .padding(16)
+                .style(accent_button_style(p, 28.0))
+                .on_press(Message::TogglePlayPause),
+                button(icons::next(18.0, p.ink))
+                    .width(44)
+                    .height(44)
+                    .padding(12)
+                    .style(subtle_button_style(p, false, 22.0))
+                    .on_press(Message::NextTrack),
+                button(icons::refresh(15.0, p.ink2))
+                    .width(40)
+                    .height(40)
+                    .padding(10)
+                    .style(subtle_button_style(p, false, 20.0))
+                    .on_press(Message::ReloadLyrics),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        ]
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(340.0))
+        .into()
+    } else {
+        column![
+            icons::lyrics(56.0, p.accent),
+            Space::with_height(14),
+            txt_bold("Modo Letras").size(24).color(p.ink),
+        ]
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(340.0))
+        .into()
+    };
+
+    // Auto-centered sliding karaoke window so the active lyric ALWAYS stays dead-center!
+    let has_synced = app.lyrics.iter().any(|l| l.time_ms.is_some());
+    let active_idx = app
+        .lyrics
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, l)| l.time_ms.is_some_and(|t| t <= app.position_ms + 220))
+        .map(|(i, _)| i);
+
+    let lyrics_stage: Element<'_, Message> = if app.lyrics_loading {
+        container(txt_semi("Buscando letra sincronizada…").size(22).color(p.ink2))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .into()
+    } else if app.lyrics.is_empty() {
+        container(
+            txt_semi(if app.current_track().is_some() {
+                "No se encontró letra para esta canción."
+            } else {
+                "Reproduce una canción para iniciar el modo letras."
+            })
+            .size(22)
+            .color(p.ink3),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .into()
+    } else if has_synced {
+        let cur = active_idx.unwrap_or(0);
+        let start = cur.saturating_sub(2);
+        let end = (start + 7).min(app.lyrics.len());
+        let mut col = column![].spacing(18).width(Length::Fill);
+
+        for i in start..end {
+            let line = &app.lyrics[i];
+            let is_active = active_idx == Some(i);
+            let dist = cur.abs_diff(i);
+            let col_txt = if is_active {
+                Color::WHITE
+            } else if dist == 1 {
+                Color { a: 0.72, ..p.ink }
+            } else {
+                Color { a: 0.36, ..p.ink2 }
+            };
+            let base_sz = if is_active {
+                34.0
+            } else if dist == 1 {
+                23.0
+            } else {
+                19.0
+            };
+            let sz = (base_sz * app.config.lyrics_scale).round() as u16;
+            let text_el = if is_active {
+                txt_bold(&line.text).size(sz).color(col_txt)
+            } else {
+                txt_med(&line.text).size(sz).color(col_txt)
+            };
+
+            let item: Element<'_, Message> = if let Some(ts) = line.time_ms {
+                button(text_el)
+                    .padding(if is_active { [10, 18] } else { [4, 18] })
+                    .style(move |_, status| {
+                        let hov = matches!(status, button::Status::Hovered);
+                        button::Style {
+                            background: if is_active {
+                                Some(Background::Color(Color { a: 0.16, ..p.accent }))
+                            } else if hov {
+                                Some(Background::Color(Color { a: 0.08, ..p.ink }))
+                            } else {
+                                None
+                            },
+                            border: Border {
+                                radius: 16.0.into(),
+                                color: if is_active {
+                                    Color { a: 0.35, ..p.accent }
+                                } else {
+                                    Color::TRANSPARENT
+                                },
+                                width: if is_active { 1.0 } else { 0.0 },
+                            },
+                            text_color: col_txt,
+                            ..Default::default()
+                        }
+                    })
+                    .on_press(Message::Seek(ts as f32))
+                    .into()
+            } else {
+                container(text_el).padding([4, 18]).into()
+            };
+            col = col.push(item);
+        }
+
+        container(col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .padding([16, 28])
+            .into()
+    } else {
+        let mut col = column![].spacing(14).padding([24, 24]);
+        for line in &app.lyrics {
+            col = col.push(txt_med(&line.text).size(22).color(p.ink));
+        }
+        scrollable(col)
+            .style(thin_scrollbar_style(p))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    };
+
+    let stage = row![
+        container(left_stage)
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+        lyrics_stage,
+    ]
+    .spacing(42)
+    .padding([12, 48])
+    .height(Length::Fill);
+
+    container(column![top_bar, stage].height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.28, ..p.deep })),
+            ..Default::default()
+        })
+        .into()
 }
 
 pub fn eq_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
@@ -4262,7 +4508,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.1.1").size(24).color(p.ink),
+                    txt_bold("Vortex 1.2.0").size(24).color(p.ink),
                     txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),

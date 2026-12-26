@@ -223,6 +223,8 @@ pub enum Message {
     ImportUrlFinished(Result<(String, String, usize), String>),
     ToggleReducedMotion,
     ToggleAurora,
+    ToggleAuroraBassReactive,
+    ToggleFullscreenLyrics,
     ToggleCoverTint,
     SetCrossfade(u8),
     ToggleNormalize,
@@ -555,6 +557,8 @@ pub struct VortexApp {
     pub cover_cache: HashMap<String, image::Handle>,
     pub cover_colors: HashMap<String, Color>,
     pub aurora_tint: Color,
+    pub bass_pulse: f32,
+    pub lyrics_fullscreen: bool,
     cover_requested: HashSet<String>,
     search_debounce_ticks: u16,
     last_searched_query: String,
@@ -605,6 +609,7 @@ impl VortexApp {
             moving_preset_from_str(&config.moving_preset),
             moving_speed_from_str(&config.moving_speed),
         );
+        audio.eq.set_bass_reactive(config.aurora_bass_reactive);
 
         let (conn, startup_err) = match VortexCore::new(&config.active_profile_id) {
             Ok(c) => (Some(Arc::new(c)), None),
@@ -765,6 +770,8 @@ impl VortexApp {
             cover_cache: HashMap::new(),
             cover_colors: HashMap::new(),
             aurora_tint: Color::from_rgba(0.62, 0.48, 0.90, 0.0),
+            bass_pulse: 0.0,
+            lyrics_fullscreen: false,
             cover_requested: HashSet::new(),
             search_debounce_ticks: 0,
             last_searched_query: String::new(),
@@ -1685,6 +1692,10 @@ impl VortexApp {
                 text_input::focus(SEARCH_INPUT_ID.clone())
             }
             Message::ClosePalette => {
+                if self.lyrics_fullscreen {
+                    self.lyrics_fullscreen = false;
+                    return Task::none();
+                }
                 if self.show_profile_gate && self.profile_creating {
                     self.profile_creating = false;
                     self.profile_name_draft.clear();
@@ -1840,6 +1851,19 @@ impl VortexApp {
             Message::ToggleAurora => {
                 self.config.aurora_enabled = !self.config.aurora_enabled;
                 self.config.save();
+                Task::none()
+            }
+            Message::ToggleAuroraBassReactive => {
+                self.config.aurora_bass_reactive = !self.config.aurora_bass_reactive;
+                self.audio.eq.set_bass_reactive(self.config.aurora_bass_reactive);
+                if !self.config.aurora_bass_reactive {
+                    self.bass_pulse = 0.0;
+                }
+                self.config.save();
+                Task::none()
+            }
+            Message::ToggleFullscreenLyrics => {
+                self.lyrics_fullscreen = !self.lyrics_fullscreen;
                 Task::none()
             }
             Message::ToggleCoverTint => {
@@ -4419,6 +4443,15 @@ impl VortexApp {
                 if self.config.aurora_enabled && !self.config.reduced_motion {
                     self.anim_phase = (self.anim_phase + dt_s) % 628.318;
                 }
+                if self.config.aurora_enabled && self.config.aurora_bass_reactive && self.is_playing {
+                    let target = self.audio.eq.read_bass_energy();
+                    let rate = if target > self.bass_pulse { 0.38 } else { 0.14 };
+                    self.bass_pulse += (target - self.bass_pulse) * rate;
+                } else if self.bass_pulse > 0.001 {
+                    self.bass_pulse *= 0.82;
+                } else {
+                    self.bass_pulse = 0.0;
+                }
 
                 // Exact Nuvo 60 FPS motion suite (`motion.ts`: 240ms popovers, 260ms pages, sliding Lens pills!)
                 let rm = self.config.reduced_motion;
@@ -5006,7 +5039,13 @@ impl VortexApp {
                 .height(Length::Fill)
                 .into()
             } else {
-                shader_bg::aurora_backdrop(p, self.config.mode, self.anim_phase, self.aurora_tint)
+                shader_bg::aurora_backdrop(
+                    p,
+                    self.config.mode,
+                    self.anim_phase,
+                    self.aurora_tint,
+                    self.bass_pulse,
+                )
             }
         } else {
             container(iced::widget::Space::new(Length::Fill, Length::Fill))
@@ -5066,6 +5105,14 @@ impl VortexApp {
         if self.show_profile_gate {
             let gate = profiles::profile_gate_view(self, p);
             return stack![bg, gate]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        }
+
+        if self.lyrics_fullscreen {
+            let stage = views::fullscreen_lyrics_overlay(self, p);
+            return stack![bg, stage]
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
