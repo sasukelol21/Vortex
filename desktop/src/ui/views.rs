@@ -2292,6 +2292,41 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
         .iter()
         .find_map(|t| app.cover_cache.get(&t.id));
 
+    let offline_count = all_tracks.iter().filter(|t| app.is_track_offline(t)).count();
+    let all_offline = !all_tracks.is_empty() && offline_count == all_tracks.len();
+    let offline_btn: Element<'_, Message> = if app.offline_dl_active {
+        button(
+            txt_med(format!(
+                "Descargando {}/{}…",
+                app.offline_dl_done, app.offline_dl_total
+            ))
+            .size(12.5)
+            .color(p.on_accent),
+        )
+        .padding([9, 16])
+        .style(accent_button_style(p, 18.0))
+        .into()
+    } else if all_offline {
+        button(
+            txt_med("Sin conexión ✓").size(12.5).color(p.accent),
+        )
+        .padding([9, 16])
+        .style(subtle_button_style(p, true, 18.0))
+        .on_press(Message::RemovePlaylistOffline(all_tracks.clone()))
+        .into()
+    } else {
+        let lbl = if offline_count > 0 {
+            format!("Descargar sin conexión ({}/{})", offline_count, all_tracks.len())
+        } else {
+            "Descargar sin conexión".to_string()
+        };
+        button(txt_med(lbl).size(12.5).color(p.ink))
+            .padding([9, 16])
+            .style(subtle_button_style(p, false, 18.0))
+            .on_press(Message::DownloadPlaylistOffline(all_tracks.clone()))
+            .into()
+    };
+
     let hero = row![
         cover_box(hero_cover, 156.0, 14.0, p),
         Space::with_width(22),
@@ -2319,6 +2354,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                     .padding(10)
                     .style(subtle_button_style(p, false, 18.0))
                     .on_press(Message::PlayShuffled(all_tracks.clone())),
+                offline_btn,
             ]
             .align_y(Alignment::Center)
             .spacing(10),
@@ -4538,7 +4574,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.0").size(24).color(p.ink),
+                    txt_bold("Vortex 1.2.1").size(24).color(p.ink),
                     txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),

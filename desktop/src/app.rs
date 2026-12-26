@@ -426,6 +426,9 @@ pub enum Message {
     UpdateCheckFinished(bool, Result<Option<UpdateInfo>, String>),
     InstallUpdate,
     UpdateInstallFinished(Result<(), String>),
+    DownloadPlaylistOffline(Vec<TrackItem>),
+    OfflineTrackDownloaded(String, Result<(), String>),
+    RemovePlaylistOffline(Vec<TrackItem>),
     Tick,
 }
 
@@ -582,6 +585,11 @@ pub struct VortexApp {
     pub update_installing: bool,
     pub update_available: Option<UpdateInfo>,
     pub update_status_msg: Option<String>,
+    pub offline_stems: HashSet<String>,
+    pub offline_dl_queue: Vec<TrackItem>,
+    pub offline_dl_total: usize,
+    pub offline_dl_done: usize,
+    pub offline_dl_active: bool,
     tools_auto_checked: bool,
     pending_share_link: Option<String>,
     pub anim_phase: f32,
@@ -800,6 +808,11 @@ impl VortexApp {
             update_installing: false,
             update_available: None,
             update_status_msg: None,
+            offline_stems: CoreClient::list_offline_stems(),
+            offline_dl_queue: Vec::new(),
+            offline_dl_total: 0,
+            offline_dl_done: 0,
+            offline_dl_active: false,
             tools_auto_checked: false,
             pending_share_link: std::env::args()
                 .skip(1)
@@ -1270,6 +1283,36 @@ impl VortexApp {
 
     pub fn is_liked(&self, id: &str) -> bool {
         self.liked_ids.contains(id)
+    }
+
+    pub fn is_track_offline(&self, track: &TrackItem) -> bool {
+        if track.source == crate::api::TrackSource::Local {
+            return true;
+        }
+        let stem = CoreClient::safe_offline_stem(&track.id);
+        self.offline_stems.contains(&stem)
+    }
+
+    fn spawn_next_offline_download(&mut self) -> Task<Message> {
+        let Some(next_track) = self.offline_dl_queue.first().cloned() else {
+            self.offline_dl_active = false;
+            self.toast = Some("Playlist lista para escuchar sin conexión".into());
+            return Task::none();
+        };
+        self.offline_dl_queue.remove(0);
+        let Some(c) = self.core_conn.clone() else {
+            self.offline_dl_active = false;
+            return Task::none();
+        };
+        let tid = next_track.id.clone();
+        Task::perform(
+            async move {
+                let api = CoreClient::new(c);
+                let res = api.download_track_offline(&next_track).await.map(|_| ());
+                (tid, res)
+            },
+            |(id, res)| Message::OfflineTrackDownloaded(id, res),
+        )
     }
 
     pub fn active_lyric_index(&self) -> Option<usize> {
@@ -4201,6 +4244,48 @@ impl VortexApp {
                         Task::none()
                     }
                 }
+            }
+            Message::DownloadPlaylistOffline(tracks) => {
+                if self.offline_dl_active {
+                    return Task::none();
+                }
+                let pending: Vec<TrackItem> = tracks
+                    .into_iter()
+                    .filter(|t| !self.is_track_offline(t))
+                    .collect();
+                if pending.is_empty() {
+                    self.toast = Some("Esta playlist ya está disponible sin conexión".into());
+                    return Task::none();
+                }
+                self.offline_dl_total = pending.len();
+                self.offline_dl_done = 0;
+                self.offline_dl_queue = pending;
+                self.offline_dl_active = true;
+                self.toast = Some(format!(
+                    "Descargando {} canciones sin conexión…",
+                    self.offline_dl_total
+                ));
+                self.spawn_next_offline_download()
+            }
+            Message::OfflineTrackDownloaded(tid, res) => {
+                if res.is_ok() {
+                    self.offline_stems.insert(CoreClient::safe_offline_stem(&tid));
+                }
+                self.offline_dl_done += 1;
+                self.spawn_next_offline_download()
+            }
+            Message::RemovePlaylistOffline(tracks) => {
+                let ids: Vec<String> = tracks
+                    .into_iter()
+                    .filter(|t| t.source != crate::api::TrackSource::Local)
+                    .map(|t| t.id)
+                    .collect();
+                CoreClient::remove_tracks_offline(&ids);
+                for id in &ids {
+                    self.offline_stems.remove(&CoreClient::safe_offline_stem(id));
+                }
+                self.toast = Some("Descargas offline eliminadas de esta playlist".into());
+                Task::none()
             }
             Message::OpenProfileGate => {
                 self.config.snapshot_active_profile();

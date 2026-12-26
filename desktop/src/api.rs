@@ -1824,12 +1824,109 @@ impl CoreClient {
         }
     }
 
+    // === OFFLINE STORAGE ===
+    pub fn offline_dir() -> PathBuf {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Vortex")
+            .join("offline")
+    }
+
+    pub fn safe_offline_stem(track_id: &str) -> String {
+        track_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    }
+
+    pub fn offline_track_path(track_id: &str) -> Option<PathBuf> {
+        let dir = Self::offline_dir();
+        let stem = Self::safe_offline_stem(track_id);
+        for ext in ["m4a", "mp3", "ogg", "opus", "wav", "flac", "bin"] {
+            let p = dir.join(format!("{stem}.{ext}"));
+            if p.metadata().map(|m| m.len() > 8_192).unwrap_or(false) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    pub fn list_offline_stems() -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        let dir = Self::offline_dir();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                if e.metadata().map(|m| m.len() > 8_192).unwrap_or(false) {
+                    if let Some(stem) = e.path().file_stem().and_then(|s| s.to_str()) {
+                        out.insert(stem.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn remove_tracks_offline(track_ids: &[String]) {
+        let dir = Self::offline_dir();
+        for tid in track_ids {
+            let stem = Self::safe_offline_stem(tid);
+            for ext in ["m4a", "mp3", "ogg", "opus", "wav", "flac", "bin"] {
+                let p = dir.join(format!("{stem}.{ext}"));
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
+    pub async fn download_track_offline(&self, track: &TrackItem) -> Result<PathBuf, String> {
+        if track.source == TrackSource::Local {
+            return self.local_track_path(&track.id).await;
+        }
+        if let Some(existing) = Self::offline_track_path(&track.id) {
+            return Ok(existing);
+        }
+        let src = self.fetch_audio(track).await?;
+        let dir = Self::offline_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let stem = Self::safe_offline_stem(&track.id);
+        match src {
+            crate::audio::AudioSource::File(src_path) => {
+                let ext = src_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("m4a");
+                let dst = dir.join(format!("{stem}.{ext}"));
+                tokio::fs::copy(&src_path, &dst)
+                    .await
+                    .map_err(|e| format!("Error guardando offline: {e}"))?;
+                Ok(dst)
+            }
+            crate::audio::AudioSource::Bytes(bytes) => {
+                let dst = dir.join(format!("{stem}.m4a"));
+                tokio::fs::write(&dst, &bytes)
+                    .await
+                    .map_err(|e| format!("Error guardando offline: {e}"))?;
+                Ok(dst)
+            }
+        }
+    }
+
     // === AUDIO FETCHING ===
     pub async fn fetch_audio(&self, track: &TrackItem) -> Result<crate::audio::AudioSource, String> {
         // 0. Local tracks play directly from disk
         if track.source == TrackSource::Local {
             let path = self.local_track_path(&track.id).await?;
             return Ok(crate::audio::AudioSource::File(path));
+        }
+
+        // 0b. Permanent Offline downloaded tracks play instantaneously with ZERO network!
+        if let Some(off_path) = Self::offline_track_path(&track.id) {
+            return Ok(crate::audio::AudioSource::File(off_path));
         }
 
         match track.source {
