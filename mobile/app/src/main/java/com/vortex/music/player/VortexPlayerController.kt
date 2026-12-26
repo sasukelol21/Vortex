@@ -1074,6 +1074,7 @@ class VortexPlayerController(private val appContext: Context) {
                             updateStatusText = null,
                         )
                     }
+                    updater.showUpdateNotification(appContext, rel)
                     showToast(
                         VortexI18n.t(
                             "Nueva versión Vortex v${rel.version} disponible (Ajustes)",

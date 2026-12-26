@@ -1,8 +1,20 @@
 package com.vortex.music.data
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.vortex.music.MainActivity
+import com.vortex.music.R
+import com.vortex.music.model.VortexI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -25,6 +37,11 @@ class AppUpdater {
     companion object {
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/sasukelol21/Vortex/releases/latest"
+        const val EXTRA_OPEN_UPDATES = "vortex_open_updates"
+        private const val CHANNEL_UPDATES = "vortex_updates"
+        private const val NOTIF_UPDATE_ID = 4201
+        private const val PREFS_UPDATES = "vortex_updates_prefs"
+        private const val KEY_LAST_NOTIFIED = "last_notified_version"
 
         fun parseSemver(raw: String): Triple<Int, Int, Int> {
             val clean = raw.trim().removePrefix("v").removePrefix("V")
@@ -105,6 +122,72 @@ class AppUpdater {
             }
         } catch (t: Throwable) {
             Result.failure(t)
+        }
+    }
+
+    fun showUpdateNotification(context: Context, release: UpdateRelease) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return
+            }
+
+            val prefs = context.getSharedPreferences(PREFS_UPDATES, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_LAST_NOTIFIED, null) == release.version) {
+                return
+            }
+
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+                val ch = NotificationChannel(
+                    CHANNEL_UPDATES,
+                    VortexI18n.t("Actualizaciones de Vortex", "Vortex Updates"),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = VortexI18n.t(
+                        "Avisos cuando hay una nueva versión de Vortex disponible",
+                        "Alerts when a new version of Vortex is available",
+                    )
+                }
+                nm.createNotificationChannel(ch)
+            }
+
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_UPDATES, true)
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                NOTIF_UPDATE_ID,
+                tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val title = VortexI18n.t(
+                "Nueva actualización de Vortex (v${release.version})",
+                "New Vortex update available (v${release.version})",
+            )
+            val body = VortexI18n.t(
+                "Toca para abrir Ajustes e instalar la nueva versión.",
+                "Tap to open Settings and install the new version.",
+            )
+
+            val notif = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+
+            NotificationManagerCompat.from(context).notify(NOTIF_UPDATE_ID, notif)
+            prefs.edit().putString(KEY_LAST_NOTIFIED, release.version).apply()
+        } catch (_: Throwable) {
         }
     }
 

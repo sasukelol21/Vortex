@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,7 @@ private enum class DetailScreen {
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: VortexPlayerController
+    private var openUpdatesSignal by mutableStateOf(0)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -120,6 +123,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             VortexMobileRoot(
                 controller = controller,
+                openUpdatesSignal = openUpdatesSignal,
                 onRequestAudioPermission = { requestAudioPermission() },
             )
         }
@@ -132,6 +136,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(com.vortex.music.data.AppUpdater.EXTRA_OPEN_UPDATES, false)) {
+            openUpdatesSignal++
+        }
         val text = intent.dataString
             ?: if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
         if (!text.isNullOrBlank()) {
@@ -168,6 +175,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun VortexMobileRoot(
     controller: VortexPlayerController,
+    openUpdatesSignal: Int,
     onRequestAudioPermission: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
@@ -183,6 +191,14 @@ private fun VortexMobileRoot(
     var currentTab by remember { mutableStateOf(MainTab.Home) }
     var detailScreen by remember { mutableStateOf(DetailScreen.None) }
     var playerExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openUpdatesSignal) {
+        if (openUpdatesSignal > 0) {
+            currentTab = MainTab.Settings
+            detailScreen = DetailScreen.None
+            playerExpanded = false
+        }
+    }
     var menuTrack by remember { mutableStateOf<Pair<TrackItem, String?>?>(null) }
     var playlistPickerTrack by remember { mutableStateOf<TrackItem?>(null) }
     var createPlaylistFromPicker by remember { mutableStateOf(false) }
@@ -324,6 +340,7 @@ private fun VortexMobileRoot(
                 FloatingBottomNav(
                     currentTab = currentTab,
                     language = state.settings.language,
+                    hasUpdate = state.updateAvailable != null,
                     palette = palette,
                     onSelect = { tab ->
                         currentTab = tab
@@ -429,6 +446,7 @@ private fun VortexMobileRoot(
 private fun FloatingBottomNav(
     currentTab: MainTab,
     language: AppLanguage,
+    hasUpdate: Boolean,
     palette: VortexPalette,
     onSelect: (MainTab) -> Unit,
 ) {
@@ -455,12 +473,23 @@ private fun FloatingBottomNav(
                     .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(
-                    imageVector = tab.icon,
-                    contentDescription = lbl,
-                    tint = if (selected) palette.accent else palette.ink3,
-                    modifier = Modifier.size(22.dp),
-                )
+                Box {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = lbl,
+                        tint = if (selected) palette.accent else palette.ink3,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    if (tab == MainTab.Settings && hasUpdate) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(palette.accent),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = lbl,
