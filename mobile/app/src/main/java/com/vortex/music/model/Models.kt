@@ -119,7 +119,15 @@ enum class VortexThemeId(val displayName: String, val enName: String, val isPurp
     Obsidian("Obsidiana", "Obsidian", true),
     Slate("Pizarra", "Slate", false),
     Emerald("Esmeralda", "Emerald", false),
-    Crimson("Carmesí", "Crimson", false);
+    Crimson("Carmesí", "Crimson", false),
+    Rose("Rosa Neón", "Neon Rose", false),
+    Coral("Coral", "Coral", false),
+    Sunset("Atardecer", "Sunset", false),
+    Gold("Oro", "Gold", false),
+    Sage("Salvia", "Sage", false),
+    Teal("Turquesa", "Teal", false),
+    Cyan("Cian Eléctrico", "Electric Cyan", false),
+    Cobalt("Cobalto", "Cobalt", false);
 
     fun label(lang: AppLanguage): String = if (lang == AppLanguage.En) enName else displayName
 }

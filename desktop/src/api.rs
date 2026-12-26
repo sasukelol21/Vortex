@@ -1881,7 +1881,7 @@ impl CoreClient {
             match self
                 .http
                 .get(url)
-                .header("User-Agent", "Vortex/1.3.0")
+                .header("User-Agent", "Vortex/1.2.2")
                 .send()
                 .await
             {
