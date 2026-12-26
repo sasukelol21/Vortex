@@ -1536,6 +1536,21 @@ fn temp_audio_path() -> PathBuf {
     std::env::temp_dir().join("vortex_active_stream.bin")
 }
 
+/// Convert UI volume (0.0..=1.0) into a perceptual logarithmic/power gain curve (`v^2.3`)
+/// matching human hearing (Spotify / Apple Music taper): 1% is a soft whisper, 50% feels like
+/// true half-loudness (~-14 dB), and 100% is full 0 dB output.
+#[inline]
+fn perceptual_volume(ui_vol: f32) -> f32 {
+    let v = ui_vol.clamp(0.0, 1.5);
+    if v <= 0.001 {
+        0.0
+    } else if v <= 1.0 {
+        v.powf(2.3)
+    } else {
+        v
+    }
+}
+
 impl AudioEngine {
     pub fn new(eq_enabled: bool, eq_bands: [f32; 10]) -> Self {
         let (tx, rx) = mpsc::channel::<Command>();
@@ -1557,7 +1572,7 @@ impl AudioEngine {
             let mut current_path: Option<PathBuf> = None;
             let current_dur_ms = Arc::new(AtomicU64::new(0));
             let mut base_offset_ms: u64 = 0;
-            let mut cur_volume: f32 = 0.85;
+            let mut cur_volume: f32 = perceptual_volume(0.85);
             let mut cur_speed: f32 = 1.0;
             let mut active = false;
 
@@ -1654,7 +1669,7 @@ impl AudioEngine {
                             speed,
                         } => {
                             pending_seek = None;
-                            cur_volume = volume.clamp(0.0, 1.5);
+                            cur_volume = perceptual_volume(volume);
                             cur_speed = speed.clamp(0.5, 2.0);
                             if let Some(old) = sink.take() {
                                 old.stop();
@@ -1742,7 +1757,7 @@ impl AudioEngine {
                             pending_seek = Some(pos);
                         }
                         Command::SetVolume(v) => {
-                            cur_volume = v.clamp(0.0, 1.5);
+                            cur_volume = perceptual_volume(v);
                             if let Some(s) = &sink {
                                 s.set_volume(cur_volume);
                             }
