@@ -2287,11 +2287,11 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 button(txt("Reproducir todo").size(12))
                     .padding([6, 14])
                     .style(accent_button_style(p, 14.0))
-                    .on_press(Message::PlayFromList(app.search_results.clone(), 0)),
+                    .on_press(Message::PlaySearchIndex(0)),
             ]
             .align_y(Alignment::Center),
         );
-        for (idx, tr) in app.search_results.iter().enumerate() {
+        for (idx, tr) in app.search_results.iter().take(250).enumerate() {
             let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
             let is_liked = app.is_liked(&tr.id);
             let cover = app.cover_cache.get(&tr.id);
@@ -2309,9 +2309,22 @@ pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                 is_cur,
                 is_liked,
                 p,
-                Message::PlayFromList(app.search_results.clone(), idx),
+                Message::PlaySearchIndex(idx),
                 add_pl_btn,
             ));
+        }
+        if app.search_results.len() > 250 {
+            results_col = results_col.push(
+                container(
+                    txt(format!(
+                        "Mostrando 250 de {} canciones · Al reproducir se añaden todas a la cola (o impórtala en Biblioteca).",
+                        app.search_results.len()
+                    ))
+                    .size(12)
+                    .color(p.ink3),
+                )
+                .padding([10, 12]),
+            );
         }
     }
 
@@ -3147,7 +3160,7 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
             .width(Length::Fill)
             .padding([7, 10])
             .style(transparent_row_style(p, is_cur))
-            .on_press(Message::PlayFromList(all_tracks.clone(), idx));
+            .on_press(Message::PlayPlaylistIndex(idx));
 
             let more_btn = button(icons::more_vertical(14.0, p.ink3))
                 .width(30)

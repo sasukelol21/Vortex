@@ -280,6 +280,8 @@ pub enum Message {
     AddTrackToPlaylist(String, TrackItem),
     RemovePlaylistItem(String, String),
     PlayFromList(Vec<TrackItem>, usize),
+    PlaySearchIndex(usize),
+    PlayPlaylistIndex(usize),
     PlayQueueIndex(usize),
     EnqueueTrack(TrackItem),
     ClearQueue,
@@ -3065,6 +3067,24 @@ impl VortexApp {
                     ),
                     self.update(Message::SelectPlaylist(pid_reload)),
                 ])
+            }
+            Message::PlaySearchIndex(idx) => {
+                if self.search_results.is_empty() {
+                    return Task::none();
+                }
+                let list = self.search_results.clone();
+                self.update(Message::PlayFromList(list, idx))
+            }
+            Message::PlayPlaylistIndex(idx) => {
+                if self.selected_playlist_items.is_empty() {
+                    return Task::none();
+                }
+                let list: Vec<TrackItem> = self
+                    .selected_playlist_items
+                    .iter()
+                    .map(|e| e.track.clone())
+                    .collect();
+                self.update(Message::PlayFromList(list, idx))
             }
             Message::PlayFromList(list, idx) => {
                 if list.is_empty() || idx >= list.len() {
