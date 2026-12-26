@@ -1510,6 +1510,22 @@ fn background_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         );
     }
 
+    let cover_choices: [(u16, &'static str); 3] = [
+        (128, "Ahorro RAM (128 px)"),
+        (256, "Nítida (256 px)"),
+        (384, "Ultra HD (384 px)"),
+    ];
+    let mut cover_row = row![].spacing(6);
+    for (px, lbl) in cover_choices {
+        let active = app.config.cover_quality_px == px;
+        cover_row = cover_row.push(
+            button(txt_med(lbl).size(11.5))
+                .padding([6, 12])
+                .style(toggle_accent_button_style(p, active, 12.0))
+                .on_press(Message::SetCoverQuality(px)),
+        );
+    }
+
     let backends = [
         GraphicsBackend::OpenGL,
         GraphicsBackend::UltraLight,
@@ -1586,6 +1602,18 @@ fn background_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     .color(p.ink3),
                 Space::with_height(6),
                 fps_row,
+            ]
+            .spacing(4),
+            p,
+        ),
+        card_box(
+            column![
+                txt_semi("Calidad de portadas e imágenes").size(14).color(p.ink),
+                txt("Elige entre máxima nitidez (Lanczos HD) o consumo mínimo de memoria. Se aplica al instante.")
+                    .size(12)
+                    .color(p.ink3),
+                Space::with_height(8),
+                cover_row,
             ]
             .spacing(4),
             p,

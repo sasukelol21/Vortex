@@ -81,6 +81,10 @@ fn default_aurora_fps() -> u8 {
     15
 }
 
+fn default_cover_quality_px() -> u16 {
+    256
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HomeLayout {
     Classic,
@@ -341,6 +345,8 @@ pub struct AppConfig {
     pub custom_accent: Option<[u8; 3]>,
     #[serde(default = "default_aurora_fps")]
     pub aurora_fps: u8,
+    #[serde(default = "default_cover_quality_px")]
+    pub cover_quality_px: u16,
     #[serde(default)]
     pub graphics_backend: GraphicsBackend,
     #[serde(default)]
@@ -407,6 +413,7 @@ impl Default for AppConfig {
             home_layout: HomeLayout::Classic,
             custom_accent: None,
             aurora_fps: default_aurora_fps(),
+            cover_quality_px: default_cover_quality_px(),
             graphics_backend: GraphicsBackend::OpenGL,
             profiles: Vec::new(),
             active_profile_id: String::new(),

@@ -299,6 +299,7 @@ pub enum Message {
     VolumeHoverEnter,
     VolumeHoverExit,
     SetAuroraFps(u8),
+    SetCoverQuality(u16),
     SetGraphicsBackend(GraphicsBackend),
     SetSpeed(f32),
     ToggleShuffle,
@@ -605,6 +606,7 @@ impl VortexApp {
     pub fn new() -> (Self, Task<Message>) {
         let config = AppConfig::load();
         i18n::set_language(config.language);
+        covers::set_cover_quality_px(config.cover_quality_px as u32);
         let audio = AudioEngine::new(config.eq_enabled, config.eq_bands);
         audio.eq.set_auto_gain(config.eq_auto_gain);
         audio
@@ -3275,6 +3277,31 @@ impl VortexApp {
                 self.config.aurora_fps = fps;
                 self.config.save();
                 Task::none()
+            }
+            Message::SetCoverQuality(px) => {
+                self.config.cover_quality_px = px;
+                covers::set_cover_quality_px(px as u32);
+                self.config.save();
+                self.cover_cache.clear();
+                self.cover_requested.clear();
+                self.entity_covers.clear();
+                self.circle_covers.clear();
+                self.current_cover = None;
+                self.toast = Some(match px {
+                    128 => "Calidad de portadas: Ahorro RAM (128 px)".into(),
+                    384 => "Calidad de portadas: Ultra HD (384 px)".into(),
+                    _ => "Calidad de portadas: Nítida (256 px)".into(),
+                });
+                let pool = self.discover_pool();
+                let mut tasks = vec![self.prefetch_covers(&pool)];
+                if !self.more_like_tracks.is_empty() {
+                    let ml = self.more_like_tracks.clone();
+                    tasks.push(self.prefetch_covers(&ml));
+                }
+                if let Some(cur) = self.current_track().cloned() {
+                    tasks.push(self.prefetch_covers(&[cur]));
+                }
+                Task::batch(tasks)
             }
             Message::SetGraphicsBackend(bk) => {
                 self.config.graphics_backend = bk;

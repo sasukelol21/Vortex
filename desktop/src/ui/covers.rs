@@ -1,5 +1,23 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use iced::widget::image;
 use iced::Color;
+
+/// Active decoded cover resolution (128 = RAM saver, 256 = Crisp default, 384 = Ultra HD)
+static COVER_TARGET_PX: AtomicU32 = AtomicU32::new(256);
+
+pub fn set_cover_quality_px(px: u32) {
+    let clean = match px {
+        0..=160 => 128,
+        161..=300 => 256,
+        _ => 384,
+    };
+    COVER_TARGET_PX.store(clean, Ordering::Relaxed);
+}
+
+pub fn cover_quality_px() -> u32 {
+    COVER_TARGET_PX.load(Ordering::Relaxed)
+}
 
 /// Processed cover image ready for GPU rendering:
 /// center-cropped square 256x256 with silky anti-aliased rounded corners + dominant accent color.
@@ -20,15 +38,15 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
             let oy = (h - side) / 2;
             let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
 
-            // 2. Resize cleanly to 128x128 (fits 128x128 GPU atlas bin = 4x more slots & 56% less RAM!)
-            let target = 128u32;
+            // 2. Resize cleanly to user-selected Cover Quality (128 / 256 / 384 px) with crisp Lanczos3!
+            let target = cover_quality_px();
+            let filter = if target >= 256 {
+                ::image::imageops::FilterType::Lanczos3
+            } else {
+                ::image::imageops::FilterType::Triangle
+            };
             let mut sq = if side != target {
-                ::image::imageops::resize(
-                    &cropped,
-                    target,
-                    target,
-                    ::image::imageops::FilterType::Triangle,
-                )
+                ::image::imageops::resize(&cropped, target, target, filter)
             } else {
                 cropped
             };
@@ -36,8 +54,8 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
             // 3. Extract vibrant dominant accent color (ignoring very dark/bright washed pixels)
             let accent = extract_accent(&sq);
 
-            // 4. Apply silky anti-aliased SDF rounded corners (radius = 10 px on 128x128 ≈ 8%)
-            round_corners_aa(&mut sq, 10.0);
+            // 4. Apply silky anti-aliased SDF rounded corners (proportional ~8% radius)
+            round_corners_aa(&mut sq, target as f32 * 0.078);
 
             let pixels = sq.into_raw();
             return ProcessedCover {
@@ -118,14 +136,14 @@ pub fn process_circle_cover_bytes(raw: &[u8]) -> ProcessedCover {
             let ox = (w - side) / 2;
             let oy = (h - side) / 2;
             let cropped = ::image::imageops::crop_imm(&rgba, ox, oy, side, side).to_image();
-            let target = 128u32;
+            let target = cover_quality_px().min(256);
+            let filter = if target >= 256 {
+                ::image::imageops::FilterType::Lanczos3
+            } else {
+                ::image::imageops::FilterType::Triangle
+            };
             let mut sq = if side != target {
-                ::image::imageops::resize(
-                    &cropped,
-                    target,
-                    target,
-                    ::image::imageops::FilterType::Triangle,
-                )
+                ::image::imageops::resize(&cropped, target, target, filter)
             } else {
                 cropped
             };
