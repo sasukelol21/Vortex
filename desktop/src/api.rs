@@ -886,9 +886,10 @@ impl CoreClient {
     }
 
     async fn match_queries_concurrently(&self, queries: &[String]) -> Vec<TrackItem> {
-        let mut results: Vec<Option<TrackItem>> = vec![None; queries.len().min(200)];
-        let capped = &queries[..queries.len().min(200)];
-        let sem = Arc::new(tokio::sync::Semaphore::new(6));
+        let cap = queries.len().min(2000);
+        let mut results: Vec<Option<TrackItem>> = vec![None; cap];
+        let capped = &queries[..cap];
+        let sem = Arc::new(tokio::sync::Semaphore::new(10));
         let mut set = tokio::task::JoinSet::new();
 
         for (idx, q) in capped.iter().enumerate() {
@@ -1005,9 +1006,10 @@ impl CoreClient {
 
         const SONGS_PARAMS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
         const VIDEO_PARAMS: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
-        let (songs_v, mixed_v) = tokio::join!(
+        let (songs_v, mixed_v, video_v) = tokio::join!(
             self.ytm_search_raw(trimmed, Some(SONGS_PARAMS), visitor.as_deref()),
             self.ytm_search_raw(trimmed, None, visitor.as_deref()),
+            self.ytm_search_raw(trimmed, Some(VIDEO_PARAMS), visitor.as_deref()),
         );
 
         let mut bundle = SearchBundle::default();
@@ -1045,25 +1047,18 @@ impl CoreClient {
             .cloned()
             .collect();
 
-        // Exact Nuvo rule (`src/youtube/catalog/search.ts` line 184):
-        // When fewer than 3 official "Songs" match the query tokens well (remixes, covers, anime OST,
-        // pitch changes, fan uploads), ALWAYS also search YouTube Music Videos!
-        let good_videos: Vec<TrackItem> = if good_songs.len() < 3 {
-            self.ytm_search_raw(trimmed, Some(VIDEO_PARAMS), visitor.as_deref())
-                .await
-                .ok()
-                .map(|v| {
-                    parse_ytm_search_response(&v)
-                        .into_iter()
-                        .filter(|vid| {
-                            nuvo_matches_well(vid, &tokens) && !is_junk_track(&vid.title, &q_lower)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        // Always merge well-matching YouTube Music Videos in parallel (essential for game OSTs, remixes, covers & live tracks!)
+        let good_videos: Vec<TrackItem> = video_v
+            .ok()
+            .map(|v| {
+                parse_ytm_search_response(&v)
+                    .into_iter()
+                    .filter(|vid| {
+                        nuvo_matches_well(vid, &tokens) && !is_junk_track(&vid.title, &q_lower)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         // Enrich missing durations from richer entries across songs & videos
         let mut duration_by_id: std::collections::HashMap<String, u64> =
@@ -1137,6 +1132,7 @@ impl CoreClient {
         let mut req = self
             .http
             .post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .timeout(Duration::from_secs(9))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("Origin", "https://music.youtube.com")
@@ -1562,12 +1558,13 @@ impl CoreClient {
                 }
             }
             let sem = IMG_SEM
-                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(10)))
+                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(6)))
                 .clone();
             let _permit = sem.acquire_owned().await.ok()?;
             let resp = self
                 .http
                 .get(url)
+                .timeout(Duration::from_secs(7))
                 .header(
                     "User-Agent",
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
@@ -1616,6 +1613,7 @@ impl CoreClient {
         let mut req = self
             .http
             .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .timeout(Duration::from_secs(9))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("Origin", "https://music.youtube.com")
@@ -2290,6 +2288,7 @@ impl CoreClient {
         let resp = self
             .http
             .get("https://www.youtube.com/sw.js_data")
+            .timeout(Duration::from_secs(4))
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             .send()
             .await
@@ -2800,14 +2799,39 @@ fn parse_playlist_file_queries(content: &str, ext: &str) -> Vec<String> {
 
     if ext == "csv" {
         let mut lines = content.lines();
-        let header = lines.next().unwrap_or("");
-        let cols: Vec<String> = split_csv_line(header).into_iter().map(|c| c.to_lowercase()).collect();
-        let title_idx = cols.iter().position(|c| c.contains("track") || c.contains("title") || c.contains("name")).unwrap_or(0);
-        let artist_idx = cols.iter().position(|c| c.contains("artist")).unwrap_or(1);
+        let header = lines.next().unwrap_or("").trim_start_matches('\u{feff}');
+        let cols: Vec<String> = split_csv_line(header)
+            .into_iter()
+            .map(|c| c.trim().to_lowercase())
+            .collect();
+        // Prefer exact Exportify/Spotify columns ("Track Name", "Artist Name(s)") and never match "Track URI"
+        let title_idx = cols
+            .iter()
+            .position(|c| c == "track name" || c == "title" || c == "song" || c == "song name")
+            .or_else(|| {
+                cols.iter().position(|c| {
+                    (c.contains("track") || c.contains("title") || c.contains("name"))
+                        && !c.contains("uri")
+                        && !c.contains("id")
+                        && !c.contains("url")
+                        && !c.contains("artist")
+                        && !c.contains("album")
+                })
+            })
+            .unwrap_or(0);
+        let artist_idx = cols
+            .iter()
+            .position(|c| c.contains("artist") && !c.contains("uri") && !c.contains("id"))
+            .unwrap_or(1);
         for line in lines {
+            if line.trim().is_empty() {
+                continue;
+            }
             let fields = split_csv_line(line);
             let t = fields.get(title_idx).map(|s| s.trim()).unwrap_or("");
-            let a = fields.get(artist_idx).map(|s| s.trim()).unwrap_or("");
+            let a_raw = fields.get(artist_idx).map(|s| s.trim()).unwrap_or("");
+            // Exportify separates multiple artists with ';' -> take first 2 cleanly
+            let a = a_raw.replace(';', " ");
             let q = format!("{a} {t}").trim().to_string();
             if !q.is_empty() {
                 out.push(q);

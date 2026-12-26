@@ -213,7 +213,11 @@ pub fn import_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, M
             .spacing(8)
             .align_y(Alignment::Center);
 
-            column![input, Space::with_height(14), footer]
+            let hint = txt("Nota: los enlaces públicos de Spotify tienen un límite de 100 canciones impuesto por Spotify. Para playlists más grandes (hasta 2.000 canciones), usa la pestaña «Archivo» con un .csv de Exportify.")
+                .size(11.5)
+                .color(p.ink3);
+
+            column![input, Space::with_height(8), hint, Space::with_height(12), footer]
                 .spacing(4)
                 .into()
         }
@@ -241,10 +245,15 @@ pub fn import_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, M
             .align_y(Alignment::Center);
 
             column![
-                txt("Importa listas guardadas en tu PC (M3U, M3U8, CSV, XSPF, JSON o TXT).")
+                txt("Importa playlists de hasta 2.000 canciones sin límite de Spotify (CSV de Exportify, M3U, M3U8, XSPF, JSON o TXT).")
                     .size(12)
                     .color(p.ink3),
-                Space::with_height(14),
+                Space::with_height(6),
+                button(txt_med("Abrir Exportify para exportar tu playlist de Spotify a .csv").size(11.5).color(p.accent))
+                    .padding([5, 10])
+                    .style(subtle_button_style(p, false, 10.0))
+                    .on_press(Message::OpenExternalUrl("https://exportify.net".into())),
+                Space::with_height(12),
                 footer,
             ]
             .spacing(4)

@@ -2915,6 +2915,9 @@ impl VortexApp {
                 let Some(conn) = self.core_conn.clone() else {
                     return Task::none();
                 };
+                self.import_open = false;
+                self.import_busy = true;
+                self.toast = Some("Importando playlist desde archivo (puede tardar unos segundos si tiene muchas canciones)…".into());
                 Task::perform(
                     async move {
                         let api = CoreClient::new(conn);
@@ -2953,6 +2956,7 @@ impl VortexApp {
                 )
             }
             Message::ActionMessage(res) => {
+                self.import_busy = false;
                 match res {
                     Ok(ok) => self.toast = Some(ok),
                     Err(err) => self.toast = Some(err),
