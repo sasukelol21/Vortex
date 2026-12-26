@@ -4003,13 +4003,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         .into()
     };
 
-    let active_idx = app
-        .lyrics
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, l)| l.time_ms.is_some_and(|t| t <= app.position_ms + 250))
-        .map(|(i, _)| i);
+    let active_idx = app.active_lyric_index();
 
     let mut lines_col = column![].spacing(14).padding([24, 16]);
     if app.lyrics_loading {
@@ -4078,6 +4072,7 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             };
             lines_col = lines_col.push(el);
         }
+        lines_col = lines_col.push(Space::with_height(220));
     }
 
     row![

@@ -566,6 +566,8 @@ pub struct VortexApp {
     pub bass_pulse: f32,
     pub lyrics_fullscreen: bool,
     pub lyrics_scroll_pos: f32,
+    lyrics_auto_idx: Option<usize>,
+    lyrics_manual_hold_ms: u32,
     cover_requested: HashSet<String>,
     search_debounce_ticks: u16,
     last_searched_query: String,
@@ -789,6 +791,8 @@ impl VortexApp {
             bass_pulse: 0.0,
             lyrics_fullscreen: false,
             lyrics_scroll_pos: 0.0,
+            lyrics_auto_idx: None,
+            lyrics_manual_hold_ms: 0,
             cover_requested: HashSet::new(),
             search_debounce_ticks: 0,
             last_searched_query: String::new(),
@@ -1332,6 +1336,19 @@ impl VortexApp {
             .map(|(i, _)| i)
     }
 
+    fn estimate_lyric_scroll_y(&self, idx: usize) -> f32 {
+        let scale = self.config.lyrics_scale.clamp(0.7, 1.8);
+        let mut y = 24.0_f32;
+        for line in self.lyrics.iter().take(idx) {
+            let chars = line.text.chars().count();
+            let wraps = ((chars as f32) / 46.0).ceil().max(1.0);
+            let line_h = wraps * (20.0 * scale * 1.32) + 10.0 + 14.0;
+            y += line_h;
+        }
+        let view_h = (self.main_height - 180.0).max(240.0);
+        (y - view_h * 0.34).max(0.0)
+    }
+
     /// Unified pool of distinct songs for the Home "Algo nuevo" Discover fan & shelves
     pub fn discover_pool(&self) -> Vec<TrackItem> {
         let mut seen = HashSet::new();
@@ -1718,6 +1735,9 @@ impl VortexApp {
                 Task::none()
             }
             Message::SmoothWheel(dy) => {
+                if self.screen == Screen::Lyrics {
+                    self.lyrics_manual_hold_ms = 3500;
+                }
                 let cap = if self.scroll_max_y > 0.0 {
                     self.scroll_max_y
                 } else {
@@ -3222,6 +3242,8 @@ impl VortexApp {
             Message::Seek(ms) => {
                 let target = ms.max(0.0) as u64;
                 self.position_ms = target;
+                self.lyrics_auto_idx = None;
+                self.lyrics_manual_hold_ms = 0;
                 self.audio.seek_ms(target);
                 Task::none()
             }
@@ -4609,7 +4631,11 @@ impl VortexApp {
                     self.bass_pulse = 0.0;
                 }
 
-                // Smoothly glide active lyric highlight position for 60 FPS karaoke & lyrics view
+                // Smoothly glide active lyric highlight position & auto-scroll normal Lyrics view
+                if self.lyrics_manual_hold_ms > 0 {
+                    self.lyrics_manual_hold_ms =
+                        self.lyrics_manual_hold_ms.saturating_sub(dt_ms as u32);
+                }
                 if let Some(idx) = self.active_lyric_index() {
                     let target = idx as f32;
                     if self.config.reduced_motion || (target - self.lyrics_scroll_pos).abs() > 14.0 {
@@ -4621,8 +4647,26 @@ impl VortexApp {
                             self.lyrics_scroll_pos = target;
                         }
                     }
+                    if self.screen == Screen::Lyrics
+                        && self.lyrics_manual_hold_ms == 0
+                        && self.lyrics_auto_idx != Some(idx)
+                    {
+                        self.lyrics_auto_idx = Some(idx);
+                        let raw_y = self.estimate_lyric_scroll_y(idx);
+                        let target_y = if self.scroll_max_y > 10.0 {
+                            raw_y.clamp(0.0, self.scroll_max_y)
+                        } else {
+                            raw_y
+                        };
+                        self.scroll_target_y = target_y;
+                        self.scroll_animating = true;
+                    }
                 } else {
                     self.lyrics_scroll_pos = 0.0;
+                    self.lyrics_auto_idx = None;
+                }
+                if self.screen != Screen::Lyrics {
+                    self.lyrics_auto_idx = None;
                 }
 
                 // Exact Nuvo 60 FPS motion suite (`motion.ts`: 240ms popovers, 260ms pages, sliding Lens pills!)
