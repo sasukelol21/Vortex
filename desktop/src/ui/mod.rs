@@ -381,20 +381,37 @@ pub fn pill_tray_style(p: Palette) -> impl Fn(&iced::Theme) -> container::Style 
 
 pub fn transparent_row_style(p: Palette, active: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered);
         let bg = if active {
-            Some(Background::Color(Color { a: 0.08, ..p.ink }))
-        } else if matches!(status, button::Status::Hovered) {
-            Some(Background::Color(Color { a: 0.07, ..p.ink }))
+            Some(Background::Color(match p.style {
+                crate::theme::VisualStyle::LiquidGlass => Color { a: 0.16, ..p.ink },
+                crate::theme::VisualStyle::Glow => Color { a: 0.18, ..p.accent },
+                _ => Color { a: 0.08, ..p.ink },
+            }))
+        } else if hovered {
+            Some(Background::Color(match p.style {
+                crate::theme::VisualStyle::LiquidGlass => Color { a: 0.12, ..p.ink },
+                _ => Color { a: 0.07, ..p.ink },
+            }))
         } else {
             None
+        };
+        let (rim, bw) = if active || hovered {
+            match p.style {
+                crate::theme::VisualStyle::LiquidGlass => (Color { a: 0.24, ..p.ink }, 1.0),
+                crate::theme::VisualStyle::Glow => (Color { a: 0.55, ..p.accent }, 1.0),
+                _ => (Color::TRANSPARENT, 0.0),
+            }
+        } else {
+            (Color::TRANSPARENT, 0.0)
         };
         button::Style {
             background: bg,
             text_color: if active { p.accent } else { p.ink },
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 10.0.into(),
+                color: rim,
+                width: bw,
+                radius: 11.0.into(),
             },
             ..Default::default()
         }

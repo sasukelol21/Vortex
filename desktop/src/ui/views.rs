@@ -69,48 +69,78 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
             | Screen::Equalizer
     );
 
-    let nav_pill: Element<'a, Message> = SlidingLensBar::new(
-        vec![
-            nav_circle(
-                Screen::Home,
-                icons::home(16.0, if app.screen == Screen::Home { p.ink } else { p.ink2 }).into(),
-            )
-            .into(),
-            nav_circle(
-                Screen::Library,
-                icons::library(
-                    16.0,
-                    if matches!(app.screen, Screen::Library | Screen::PlaylistDetail) {
-                        p.ink
-                    } else {
-                        p.ink2
-                    },
+    let nav_pill: Element<'a, Message> = container(
+        SlidingLensBar::new(
+            vec![
+                nav_circle(
+                    Screen::Home,
+                    icons::home(16.0, if app.screen == Screen::Home { p.ink } else { p.ink2 }).into(),
                 )
                 .into(),
-            )
-            .into(),
-            nav_circle(
-                Screen::Stats,
-                icons::stats(16.0, if app.screen == Screen::Stats { p.ink } else { p.ink2 }).into(),
-            )
-            .into(),
-            nav_circle(
-                Screen::Equalizer,
-                icons::equalizer(16.0, if app.screen == Screen::Equalizer { p.ink } else { p.ink2 }).into(),
-            )
-            .into(),
-        ],
-        app.top_lens_pos,
+                nav_circle(
+                    Screen::Library,
+                    icons::library(
+                        16.0,
+                        if matches!(app.screen, Screen::Library | Screen::PlaylistDetail) {
+                            p.ink
+                        } else {
+                            p.ink2
+                        },
+                    )
+                    .into(),
+                )
+                .into(),
+                nav_circle(
+                    Screen::Stats,
+                    icons::stats(16.0, if app.screen == Screen::Stats { p.ink } else { p.ink2 }).into(),
+                )
+                .into(),
+                nav_circle(
+                    Screen::Equalizer,
+                    icons::equalizer(16.0, if app.screen == Screen::Equalizer { p.ink } else { p.ink2 }).into(),
+                )
+                .into(),
+            ],
+            app.top_lens_pos,
+        )
+        .show_lens(top_lens_visible)
+        .spacing(2.0)
+        .padding(2.0, 4.0)
+        .lens_style(
+            if p.style == VisualStyle::LiquidGlass {
+                Color { a: 0.26, ..p.ink }
+            } else {
+                Color { a: 0.18, ..p.ink }
+            },
+            Color::TRANSPARENT,
+            16.0,
+        )
+        .tray_style(
+            match p.style {
+                VisualStyle::LiquidGlass => Color { a: 0.20, ..p.raised },
+                VisualStyle::Glow => Color { a: 0.56, ..p.deep },
+                _ => Color { a: 0.44, ..p.deep },
+            },
+            Color::TRANSPARENT,
+            18.0,
+        ),
     )
-    .show_lens(top_lens_visible)
-    .spacing(2.0)
-    .padding(2.0, 4.0)
-    .lens_style(
-        Color { a: 0.18, ..p.ink },
-        Color::TRANSPARENT,
-        16.0,
-    )
-    .tray_style(Color { a: 0.44, ..p.deep }, Color::TRANSPARENT, 18.0)
+    .style(move |_| {
+        let (rim, bw) = match p.style {
+            VisualStyle::LiquidGlass => (panel_rim(p), 1.1),
+            VisualStyle::Glow => (panel_rim(p), 1.3),
+            _ => (Color::TRANSPARENT, 0.0),
+        };
+        container::Style {
+            border: Border {
+                color: rim,
+                width: bw,
+                radius: 18.0.into(),
+            },
+            shadow: crate::ui::style_shadow(p, false),
+            ..Default::default()
+        }
+    })
     .into();
 
     let mut left_nav = row![brand_btn, Space::with_width(8), nav_pill]
@@ -201,14 +231,22 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .padding([3, 12]),
     )
     .width(Length::Fixed(390.0))
-    .style(move |_| container::Style {
-        background: Some(Background::Color(Color { a: 0.62, ..p.deep })),
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: 18.0.into(),
-        },
-        ..Default::default()
+    .style(move |_| {
+        let (bg, rim, bw) = match p.style {
+            VisualStyle::LiquidGlass => (Color { a: 0.24, ..p.raised }, panel_rim(p), 1.15),
+            VisualStyle::Glow => (Color { a: 0.62, ..p.deep }, panel_rim(p), 1.3),
+            _ => (Color { a: 0.62, ..p.deep }, Color::TRANSPARENT, 0.0),
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: rim,
+                width: bw,
+                radius: 18.0.into(),
+            },
+            shadow: crate::ui::style_shadow(p, false),
+            ..Default::default()
+        }
     });
 
     let active_profile = app
@@ -5631,7 +5669,16 @@ pub fn player_bar(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         a: wash_alpha,
         ..tint_base
     };
-    let base_island = Color { a: 0.84, ..p.deep };
+    let base_island = match p.style {
+        VisualStyle::LiquidGlass => Color::from_rgba(
+            (p.raised.r * 0.65 + p.ink.r * 0.14).clamp(0.0, 1.0),
+            (p.raised.g * 0.65 + p.ink.g * 0.14).clamp(0.0, 1.0),
+            (p.raised.b * 0.65 + p.ink.b * 0.14).clamp(0.0, 1.0),
+            0.34,
+        ),
+        VisualStyle::Oled => Color::from_rgba(0.04, 0.04, 0.05, 0.96),
+        _ => Color { a: 0.84, ..p.deep },
+    };
     let island_border = tray_rim(p);
 
     let scrubber_bg: Element<'_, Message> = IslandScrubber::new(

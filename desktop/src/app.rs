@@ -5380,8 +5380,60 @@ impl VortexApp {
             .enabled(!modal_open)
             .into();
 
-        let mut mid = row![container(center_col).width(Length::Fill).height(Length::Fill)]
-            .height(Length::Fill);
+        let center_pane: Element<'_, Message> = match p.style {
+            VisualStyle::LiquidGlass | VisualStyle::Glow => {
+                let shell = container(center_col)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .clip(true)
+                    .style(move |_| {
+                        let (bg, bw, rad) = match p.style {
+                            VisualStyle::LiquidGlass => (
+                                Color::from_rgba(
+                                    (p.raised.r * 0.65 + p.ink.r * 0.14).clamp(0.0, 1.0),
+                                    (p.raised.g * 0.65 + p.ink.g * 0.14).clamp(0.0, 1.0),
+                                    (p.raised.b * 0.65 + p.ink.b * 0.14).clamp(0.0, 1.0),
+                                    0.22,
+                                ),
+                                1.3,
+                                22.0,
+                            ),
+                            VisualStyle::Glow => (
+                                Color { a: 0.36, ..p.deep },
+                                1.5,
+                                20.0,
+                            ),
+                            _ => (Color::TRANSPARENT, 0.0, 0.0),
+                        };
+                        container::Style {
+                            background: Some(Background::Color(bg)),
+                            border: Border {
+                                color: crate::ui::panel_rim(p),
+                                width: bw,
+                                radius: rad.into(),
+                            },
+                            shadow: crate::ui::style_shadow(p, true),
+                            ..Default::default()
+                        }
+                    });
+                container(shell)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(iced::Padding {
+                        top: 4.0,
+                        right: 10.0,
+                        bottom: 10.0,
+                        left: 10.0,
+                    })
+                    .into()
+            }
+            _ => container(center_col)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+        };
+
+        let mut mid = row![center_pane].height(Length::Fill);
 
         if self.show_queue || self.queue_anim > 0.004 {
             mid = mid.push(motion::DrawerSlide::new(
