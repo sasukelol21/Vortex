@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import java.util.concurrent.ConcurrentHashMap
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -53,8 +55,23 @@ class VortexPlaybackService : MediaSessionService() {
         var onTrackEnded: (() -> Unit)? = null
 
         @Volatile
+        var onAutoTransition: ((String) -> Unit)? = null
+
+        @Volatile
         var currentUserAgent: String =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+        private val uriUserAgents = ConcurrentHashMap<String, String>()
+
+        fun registerUserAgent(url: String, ua: String) {
+            if (uriUserAgents.size > 32) uriUserAgents.clear()
+            uriUserAgents[url] = ua
+            currentUserAgent = ua
+        }
+
+        fun userAgentFor(uri: Uri): String {
+            return uriUserAgents[uri.toString()] ?: currentUserAgent
+        }
 
         fun acquireTransitionWakeLock() {
             instance?.acquireWakeLockInternal()
@@ -77,6 +94,40 @@ class VortexPlaybackService : MediaSessionService() {
                 }
             }
             return true
+        }
+
+        /**
+         * Pre-queues the next MediaItem directly inside ExoPlayer's native playlist while the current
+         * song is still playing. When the current song ends (even with the screen locked under HyperOS/MIUI),
+         * ExoPlayer advances gaplessly inside its native audio thread without ever hitting STATE_ENDED!
+         */
+        fun setNextMediaItemDirect(nextItem: MediaItem?) {
+            val svc = instance ?: return
+            val exo = svc.player ?: return
+            svc.mainHandler.post {
+                try {
+                    val curIdx = exo.currentMediaItemIndex
+                    val count = exo.mediaItemCount
+                    if (curIdx >= 0 && count > curIdx + 1) {
+                        exo.removeMediaItems(curIdx + 1, count)
+                    }
+                    if (nextItem != null && count > 0) {
+                        exo.addMediaItem(nextItem)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        fun setRepeatOne(enabled: Boolean) {
+            val svc = instance ?: return
+            val exo = svc.player ?: return
+            svc.mainHandler.post {
+                try {
+                    exo.repeatMode = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                } catch (_: Throwable) {
+                }
+            }
         }
 
         fun applyEqualizer(enabled: Boolean, bandsDb: List<Float>) {
@@ -108,7 +159,7 @@ class VortexPlaybackService : MediaSessionService() {
         val dataSourceFactory = VortexChunkedDataSource.Factory(
             context = this,
             okHttp = okHttp,
-            userAgentProvider = { currentUserAgent },
+            userAgentProvider = { uri -> userAgentFor(uri) },
         )
 
         val audioAttrs = AudioAttributes.Builder()
@@ -123,9 +174,16 @@ class VortexPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        // Directly detect track completion inside the Foreground Service and hold a partial WakeLock
-        // across the async track-resolution gap so the CPU & Wi-Fi never sleep before the next track starts!
+        // Directly detect gapless auto-transitions AND track completion inside the Foreground Service
         exo.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
+                    acquireWakeLockInternal()
+                    val mid = mediaItem.mediaId
+                    mainHandler.post { onAutoTransition?.invoke(mid) }
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_ENDED -> {

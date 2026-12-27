@@ -136,6 +136,7 @@ class VortexPlayerController(private val appContext: Context) {
 
     private var controller: MediaController? = null
     private var playJob: Job? = null
+    private var prequeueJob: Job? = null
     private var searchJob: Job? = null
     private var sleepDeadlineMs: Long? = null
     private var lastTickAtMs: Long = System.currentTimeMillis()
@@ -143,11 +144,14 @@ class VortexPlayerController(private val appContext: Context) {
     private var toastJob: Job? = null
     private var consecutiveErrors: Int = 0
     private var lastTrackEndedAtMs: Long = 0L
+    private var prequeuedNextIndex: Int = -1
+    private var prequeuedTrackId: String? = null
 
     init {
         VortexPlaybackService.onSkipNext = { nextTrack() }
         VortexPlaybackService.onSkipPrevious = { prevTrack() }
         VortexPlaybackService.onTrackEnded = { onTrackEnded() }
+        VortexPlaybackService.onAutoTransition = { mediaId -> onNativeAutoTransition(mediaId) }
         scope.launch {
             val idx = store.loadIndex()
             val activeId = idx.activeProfileId?.takeIf { id -> idx.profiles.any { it.id == id } }
@@ -493,6 +497,7 @@ class VortexPlayerController(private val appContext: Context) {
         val nextList = s.queue.toMutableList()
         nextList.add((s.queueIndex + 1).coerceAtMost(nextList.size), track)
         _state.update { it.copy(queue = nextList) }
+        prequeueNextTrack()
         showToast(VortexI18n.t("«${track.title}» sonará a continuación", "\"${track.title}\" will play next"))
     }
 
@@ -503,6 +508,7 @@ class VortexPlayerController(private val appContext: Context) {
             return
         }
         _state.update { it.copy(queue = it.queue + track) }
+        prequeueNextTrack()
         showToast(VortexI18n.t("«${track.title}» añadida a la cola", "\"${track.title}\" added to queue"))
     }
 
@@ -512,12 +518,178 @@ class VortexPlayerController(private val appContext: Context) {
         val next = s.queue.toMutableList().apply { removeAt(index) }
         val newIdx = if (index < s.queueIndex) s.queueIndex - 1 else s.queueIndex
         _state.update { it.copy(queue = next, queueIndex = newIdx) }
+        prequeueNextTrack()
+    }
+
+    private suspend fun buildPlayableMediaItem(track: TrackItem): Pair<MediaItem, Long?>? {
+        val mediaUri: Uri
+        var mimeType: String? = null
+        var resolvedDur: Long? = null
+
+        when {
+            track.source == TrackSource.Local && !track.localUri.isNullOrBlank() -> {
+                mediaUri = Uri.parse(track.localUri)
+            }
+            track.source == TrackSource.SoundCloud -> {
+                val scStream = sc.resolveAudioStream(track.id)
+                if (scStream != null) {
+                    VortexPlaybackService.registerUserAgent(scStream.url, scStream.userAgent)
+                    mediaUri = Uri.parse(scStream.url)
+                    if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
+                    resolvedDur = scStream.durationMs
+                } else {
+                    val ytFallback = api.search("${track.artist} ${track.title}").songs.firstOrNull()
+                    val ytStream = ytFallback?.let { api.resolveAudioStream(it.id) } ?: return null
+                    VortexPlaybackService.registerUserAgent(ytStream.url, ytStream.userAgent)
+                    mediaUri = Uri.parse(ytStream.url)
+                    resolvedDur = ytStream.durationMs
+                }
+            }
+            else -> {
+                val stream = api.resolveAudioStream(track.id)
+                if (stream != null) {
+                    VortexPlaybackService.registerUserAgent(stream.url, stream.userAgent)
+                    mediaUri = Uri.parse(stream.url)
+                    resolvedDur = stream.durationMs
+                } else {
+                    val scFallback = sc.searchTracks("${track.artist} ${track.title}", limit = 3).firstOrNull()
+                    val scStream = scFallback?.let { sc.resolveAudioStream(it.id) } ?: return null
+                    VortexPlaybackService.registerUserAgent(scStream.url, scStream.userAgent)
+                    mediaUri = Uri.parse(scStream.url)
+                    if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
+                    resolvedDur = scStream.durationMs
+                }
+            }
+        }
+
+        val meta = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album.ifBlank { "Vortex" })
+            .apply {
+                track.bestCoverUrl()?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
+
+        val item = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(mediaUri)
+            .apply { mimeType?.let { setMimeType(it) } }
+            .setMediaMetadata(meta)
+            .build()
+
+        return item to resolvedDur
+    }
+
+    private fun computeNextIndex(s: VortexUiState): Int {
+        if (s.queue.isEmpty()) return -1
+        return when {
+            s.settings.shuffle && s.queue.size > 1 -> {
+                var pick = Random.nextInt(s.queue.size)
+                if (pick == s.queueIndex) pick = (pick + 1) % s.queue.size
+                pick
+            }
+            s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
+            s.settings.repeat == RepeatMode.All -> 0
+            else -> -1
+        }
+    }
+
+    /**
+     * Resolves and appends the next track directly into ExoPlayer's native playlist while the current
+     * track is still playing — guaranteeing gapless background playback even when the screen is off!
+     */
+    private fun prequeueNextTrack() {
+        prequeueJob?.cancel()
+        val s = _state.value
+        val curId = s.currentTrack?.id ?: return
+        VortexPlaybackService.setRepeatOne(s.settings.repeat == RepeatMode.One)
+        if (s.settings.repeat == RepeatMode.One) {
+            prequeuedNextIndex = -1
+            prequeuedTrackId = null
+            VortexPlaybackService.setNextMediaItemDirect(null)
+            return
+        }
+        val nextIdx = computeNextIndex(s)
+        val nextTrack = s.queue.getOrNull(nextIdx)
+        if (nextTrack == null) {
+            prequeuedNextIndex = -1
+            prequeuedTrackId = null
+            VortexPlaybackService.setNextMediaItemDirect(null)
+            return
+        }
+        prequeueJob = scope.launch {
+            val built = buildPlayableMediaItem(nextTrack) ?: return@launch
+            if (_state.value.currentTrack?.id != curId) return@launch
+            prequeuedNextIndex = nextIdx
+            prequeuedTrackId = nextTrack.id
+            VortexPlaybackService.setNextMediaItemDirect(built.first)
+        }
+    }
+
+    private fun onNativeAutoTransition(mediaId: String) {
+        val s = _state.value
+        val targetIdx = if (prequeuedNextIndex in s.queue.indices && s.queue[prequeuedNextIndex].id == mediaId) {
+            prequeuedNextIndex
+        } else {
+            s.queue.indexOfFirst { it.id == mediaId }
+        }
+        if (targetIdx !in s.queue.indices) return
+        val track = s.queue[targetIdx]
+        prequeuedNextIndex = -1
+        prequeuedTrackId = null
+        consecutiveErrors = 0
+
+        _state.update { st ->
+            val newHist = (listOf(track) + st.history.filterNot { it.id == track.id }).take(80)
+            val byArtist = st.stats.playsByArtist.toMutableMap().apply {
+                put(track.artist, (get(track.artist) ?: 0) + 1)
+            }
+            val byTrack = st.stats.playsByTrack.toMutableMap().apply {
+                put(track.title, (get(track.title) ?: 0) + 1)
+            }
+            st.copy(
+                queueIndex = targetIdx,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                isLoadingTrack = false,
+                isPlaying = true,
+                lyrics = emptyList(),
+                lyricsLoading = true,
+                history = newHist,
+                stats = st.stats.copy(
+                    totalPlays = st.stats.totalPlays + 1,
+                    playsByArtist = byArtist,
+                    playsByTrack = byTrack,
+                ),
+            )
+        }
+        persistAsync()
+
+        val cfg = _state.value.settings
+        VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
+        if (cfg.eqEnabled) {
+            VortexPlaybackService.applyEqualizer(true, cfg.eqBands)
+        }
+
+        scope.launch {
+            val lines = api.fetchLyrics(track)
+            if (_state.value.currentTrack?.id == track.id) {
+                _state.update { it.copy(lyrics = lines, lyricsLoading = false) }
+            }
+        }
+
+        // Immediately pre-queue the NEXT track after this one so playback continues infinitely with screen off!
+        prequeueNextTrack()
     }
 
     private fun startCurrentTrack() {
         val track = _state.value.currentTrack ?: return
         VortexPlaybackService.acquireTransitionWakeLock()
         playJob?.cancel()
+        prequeueJob?.cancel()
+        prequeuedNextIndex = -1
+        prequeuedTrackId = null
         playJob = scope.launch {
             _state.update {
                 it.copy(
@@ -566,75 +738,16 @@ class VortexPlayerController(private val appContext: Context) {
                 return@launch
             }
 
-            val mediaUri: Uri?
-            var mimeType: String? = null
-            var resolvedDur: Long? = null
-
-            when {
-                track.source == TrackSource.Local && !track.localUri.isNullOrBlank() -> {
-                    mediaUri = Uri.parse(track.localUri)
-                }
-                track.source == TrackSource.SoundCloud -> {
-                    val scStream = sc.resolveAudioStream(track.id)
-                    if (scStream != null) {
-                        VortexPlaybackService.currentUserAgent = scStream.userAgent
-                        mediaUri = Uri.parse(scStream.url)
-                        if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
-                        resolvedDur = scStream.durationMs
-                    } else {
-                        // Automatic YouTube fallback if SoundCloud geo-blocks or restricts track
-                        val ytFallback = api.search("${track.artist} ${track.title}").songs.firstOrNull()
-                        val ytStream = ytFallback?.let { api.resolveAudioStream(it.id) }
-                        if (ytStream == null) {
-                            _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
-                            showToast(VortexI18n.t("No se encontró audio en SoundCloud para «${track.title}»", "No SoundCloud stream found for \"${track.title}\""))
-                            return@launch
-                        }
-                        VortexPlaybackService.currentUserAgent = ytStream.userAgent
-                        mediaUri = Uri.parse(ytStream.url)
-                        resolvedDur = ytStream.durationMs
-                    }
-                }
-                else -> {
-                    val stream = api.resolveAudioStream(track.id)
-                    if (stream != null) {
-                        VortexPlaybackService.currentUserAgent = stream.userAgent
-                        mediaUri = Uri.parse(stream.url)
-                        resolvedDur = stream.durationMs
-                    } else {
-                        // Automatic SoundCloud fallback if YouTube restricts track
-                        val scFallback = sc.searchTracks("${track.artist} ${track.title}", limit = 3).firstOrNull()
-                        val scStream = scFallback?.let { sc.resolveAudioStream(it.id) }
-                        if (scStream == null) {
-                            _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
-                            showToast(VortexI18n.t("No se encontró flujo de audio para «${track.title}»", "No audio stream found for \"${track.title}\""))
-                            return@launch
-                        }
-                        VortexPlaybackService.currentUserAgent = scStream.userAgent
-                        mediaUri = Uri.parse(scStream.url)
-                        if (scStream.isHls) mimeType = MimeTypes.APPLICATION_M3U8
-                        resolvedDur = scStream.durationMs
-                    }
-                }
+            val built = buildPlayableMediaItem(track)
+            if (built == null) {
+                VortexPlaybackService.releaseTransitionWakeLock()
+                _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                showToast(VortexI18n.t("No se encontró flujo de audio para «${track.title}»", "No audio stream found for \"${track.title}\""))
+                return@launch
             }
+            val (item, resolvedDur) = built
 
             if (_state.value.currentTrack?.id != track.id) return@launch
-
-            val meta = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.album.ifBlank { "Vortex" })
-                .apply {
-                    track.bestCoverUrl()?.let { setArtworkUri(Uri.parse(it)) }
-                }
-                .build()
-
-            val item = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(mediaUri)
-                .apply { mimeType?.let { setMimeType(it) } }
-                .setMediaMetadata(meta)
-                .build()
 
             try {
                 if (ctrl.isConnected) {
@@ -651,6 +764,7 @@ class VortexPlayerController(private val appContext: Context) {
                 }
 
                 val cfg = _state.value.settings
+                VortexPlaybackService.setRepeatOne(cfg.repeat == RepeatMode.One)
                 VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
                 if (cfg.eqEnabled) {
                     VortexPlaybackService.applyEqualizer(true, cfg.eqBands)
@@ -670,12 +784,8 @@ class VortexPlayerController(private val appContext: Context) {
                 return@launch
             }
 
-            // Silently prefetch NEXT YouTube track in queue for instant skips!
-            val nextIdx = _state.value.queueIndex + 1
-            val nextTrack = _state.value.queue.getOrNull(nextIdx)
-            if (nextTrack != null && nextTrack.source == TrackSource.YouTube) {
-                launch { api.resolveAudioStream(nextTrack.id) }
-            }
+            // Pre-queue the NEXT track directly inside ExoPlayer's playlist for gapless screen-off playback!
+            prequeueNextTrack()
         }
     }
 
@@ -756,6 +866,7 @@ class VortexPlayerController(private val appContext: Context) {
     fun toggleShuffle() {
         _state.update { it.copy(settings = it.settings.copy(shuffle = !it.settings.shuffle)) }
         persistAsync()
+        prequeueNextTrack()
     }
 
     fun cycleRepeat() {
@@ -766,6 +877,7 @@ class VortexPlayerController(private val appContext: Context) {
         }
         _state.update { it.copy(settings = it.settings.copy(repeat = next)) }
         persistAsync()
+        prequeueNextTrack()
     }
 
     fun toggleLike(track: TrackItem) {

@@ -28,7 +28,7 @@ import kotlin.math.min
 class VortexChunkedDataSource(
     private val context: Context,
     private val okHttp: OkHttpClient,
-    private val userAgentProvider: () -> String,
+    private val userAgentProvider: (Uri) -> String,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     companion object {
@@ -49,7 +49,7 @@ class VortexChunkedDataSource(
         val uri = dataSpec.uri
         val host = uri.host.orEmpty()
         if (!host.contains("googlevideo.com", ignoreCase = true)) {
-            val httpFactory = OkHttpDataSource.Factory(okHttp).setUserAgent(userAgentProvider())
+            val httpFactory = OkHttpDataSource.Factory(okHttp).setUserAgent(userAgentProvider(uri))
             val def = DefaultDataSource.Factory(context, httpFactory).createDataSource()
             delegate = def
             return def.open(dataSpec)
@@ -100,7 +100,7 @@ class VortexChunkedDataSource(
 
         val req = Request.Builder()
             .url(baseUrl)
-            .header("User-Agent", userAgentProvider())
+            .header("User-Agent", userAgentProvider(currentUri ?: Uri.EMPTY))
             .header("Range", "bytes=$currentPos-$chunkEnd")
             .get()
             .build()
@@ -211,7 +211,7 @@ class VortexChunkedDataSource(
     class Factory(
         private val context: Context,
         private val okHttp: OkHttpClient,
-        private val userAgentProvider: () -> String,
+        private val userAgentProvider: (Uri) -> String,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
             VortexChunkedDataSource(context, okHttp, userAgentProvider)
