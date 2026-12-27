@@ -843,43 +843,89 @@ class VortexPlayerController(private val appContext: Context) {
 
         searchJob?.cancel()
         if (trimmed.length < 2) {
+            lastSearchedQuery = ""
             _state.update { it.copy(searching = false, searchBundle = SearchBundle()) }
             return
         }
+        // If only trailing spaces changed (e.g. "ado" -> "ado "), do NOT re-search or touch searchQuery!
+        if (trimmed == lastSearchedQuery && _state.value.searchBundle.songs.isNotEmpty()) {
+            return
+        }
         searchJob = scope.launch {
-            delay(300L)
-            submitSearch(trimmed)
+            delay(260L)
+            submitSearch(trimmed, fromTyping = true)
         }
     }
 
-    fun submitSearch(rawQuery: String = _state.value.searchQuery) {
+    private var lastSearchedQuery: String = ""
+    private val searchCache = LinkedHashMap<String, SearchBundle>()
+
+    fun submitSearch(rawQuery: String = _state.value.searchQuery, fromTyping: Boolean = false) {
         val q = rawQuery.trim()
         if (q.isEmpty()) return
         searchJob?.cancel()
+
+        // Instant 0 ms cache hit (case-sensitive so "9lana" vs "9Lana" can differ)
+        searchCache[q]?.let { cached ->
+            lastSearchedQuery = q
+            _state.update { s ->
+                val rec = if (fromTyping) s.recentSearches else (listOf(q) + s.recentSearches.filterNot { it.equals(q, true) }).take(12)
+                s.copy(
+                    searching = false,
+                    searchQuery = if (fromTyping) s.searchQuery else q,
+                    recentSearches = rec,
+                    searchBundle = cached,
+                )
+            }
+            if (!fromTyping) persistAsync()
+            return
+        }
+
+        lastSearchedQuery = q
         searchJob = scope.launch {
             _state.update { s ->
-                val rec = (listOf(q) + s.recentSearches.filterNot { it.equals(q, true) }).take(12)
-                s.copy(searching = true, searchQuery = q, recentSearches = rec)
+                val rec = if (fromTyping) s.recentSearches else (listOf(q) + s.recentSearches.filterNot { it.equals(q, true) }).take(12)
+                s.copy(
+                    searching = true,
+                    // Never overwrite searchQuery while user is typing (keeps trailing spaces intact!)
+                    searchQuery = if (fromTyping) s.searchQuery else q,
+                    recentSearches = rec,
+                )
             }
-            persistAsync()
+            if (!fromTyping) persistAsync()
 
-            val (bundle, scTracks) = coroutineScope {
-                val ytDeferred = async { api.search(q) }
-                val scDeferred = async { sc.searchTracks(q, limit = 15) }
-                ytDeferred.await() to scDeferred.await()
-            }
             val localMatches = _state.value.localTracks.filter {
                 it.title.contains(q, true) || it.artist.contains(q, true)
             }
-            val merged = (localMatches.take(4) + bundle.songs + scTracks.take(6)).distinctBy { t -> t.id }
+
+            // Fire YouTube Music & SoundCloud in parallel, but render YouTube + Local IMMEDIATELY
+            // so SoundCloud's JS client_id lookup NEVER slows down search!
+            val ytDeferred = async { api.search(q) }
+            val scDeferred = async {
+                kotlinx.coroutines.withTimeoutOrNull(4500L) { sc.searchTracks(q, limit = 15) } ?: emptyList()
+            }
+
+            val bundle = ytDeferred.await()
+            val ytMerged = (localMatches.take(4) + bundle.songs).distinctBy { t -> t.id }
+            val initialBundle = bundle.copy(songs = ytMerged)
             _state.update {
                 it.copy(
                     searching = false,
-                    searchBundle = bundle.copy(
-                        songs = merged,
-                        soundCloudSongs = scTracks,
-                    ),
+                    searchBundle = initialBundle,
                 )
+            }
+
+            val scTracks = scDeferred.await()
+            val finalBundle = if (scTracks.isNotEmpty()) {
+                val merged = (localMatches.take(4) + bundle.songs + scTracks.take(6)).distinctBy { t -> t.id }
+                bundle.copy(songs = merged, soundCloudSongs = scTracks)
+            } else {
+                initialBundle
+            }
+            if (searchCache.size >= 40) searchCache.clear()
+            searchCache[q] = finalBundle
+            if (scTracks.isNotEmpty() && lastSearchedQuery == q) {
+                _state.update { it.copy(searchBundle = finalBundle) }
             }
         }
     }

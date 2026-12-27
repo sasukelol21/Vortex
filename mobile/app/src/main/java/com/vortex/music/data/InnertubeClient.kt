@@ -9,6 +9,8 @@ import com.vortex.music.model.SearchEntityKind
 import com.vortex.music.model.TrackItem
 import com.vortex.music.model.TrackSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -114,8 +116,11 @@ class InnertubeClient {
             put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D") // YT Music Songs filter
         }
 
-        val rootAll = postMusicJson("search", bodyAll)
-        val rootSongs = postMusicJson("search", bodySongs)
+        val (rootAll, rootSongs) = coroutineScope {
+            val dAll = async { postMusicJson("search", bodyAll) }
+            val dSongs = async { postMusicJson("search", bodySongs) }
+            dAll.await() to dSongs.await()
+        }
 
         val songs = LinkedHashMap<String, TrackItem>()
         val artists = LinkedHashMap<String, SearchEntity>()
