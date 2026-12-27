@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vortex.music.data.UpdateCheckJobService
 import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ShareLinkCodec
 import com.vortex.music.model.ThemeMode
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         controller = VortexPlayerController.getInstance(applicationContext)
+        UpdateCheckJobService.schedule(applicationContext)
         handleIncomingIntent(intent)
         requestInitialPermissions()
 

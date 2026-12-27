@@ -5958,14 +5958,19 @@ fn send_windows_update_notification(version: &str, lang: Language) {
     };
 
     std::thread::spawn(move || {
+        // Register Vortex's AppUserModelID in HKCU so Windows 10/11 actually delivers native toasts
+        // (unregistered AUMIDs are silently dropped by Windows without throwing an exception!).
         let script = format!(
             r#"try {{
+  $regPath = 'HKCU:\Software\Classes\AppUserModelId\Vortex.Music'
+  if (-not (Test-Path $regPath)) {{ New-Item -Path $regPath -Force | Out-Null }}
+  Set-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'Vortex' -Force
   [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
   [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
   $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
   $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1">{title}</text><text id="2">{body}</text></binding></visual></toast>')
   $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Vortex').Show($toast)
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Vortex.Music').Show($toast)
 }} catch {{
   Add-Type -AssemblyName System.Windows.Forms
   $n = New-Object System.Windows.Forms.NotifyIcon

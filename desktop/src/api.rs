@@ -366,22 +366,38 @@ impl CoreClient {
         }
         let assets = v.get("assets").and_then(|x| x.as_array());
         let mut download_url = String::new();
+        let mut exe_name = String::new();
         if let Some(arr) = assets {
             for a in arr {
                 let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
                 let dl = a.get("browser_download_url").and_then(|x| x.as_str()).unwrap_or("");
                 if name.to_ascii_lowercase().ends_with(".exe") && !dl.is_empty() {
                     download_url = dl.to_string();
+                    exe_name = name.to_string();
                     if name.to_ascii_lowercase().contains("setup") {
                         break;
                     }
                 }
             }
         }
-        if download_url.is_empty() {
-            download_url = format!(
-                "https://github.com/sasukelol21/Vortex/releases/download/v{tag}/Vortex-Setup-{tag}.exe"
-            );
+        // Only offer a PC update if the attached .exe asset itself is newer than current_version
+        // (avoids prompting PC users on mobile-only releases!)
+        let mut effective_ver = tag.to_string();
+        if !exe_name.is_empty() {
+            if let Some(stem) = exe_name.strip_suffix(".exe") {
+                if let Some(candidate) = stem.rsplit('-').next() {
+                    if candidate.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                        && candidate.contains('.')
+                    {
+                        if !is_newer_semver(candidate, current_version) {
+                            return Ok(None);
+                        }
+                        effective_ver = candidate.to_string();
+                    }
+                }
+            }
+        } else {
+            return Ok(None);
         }
         let notes = v
             .get("body")
@@ -392,7 +408,7 @@ impl CoreClient {
             .collect::<Vec<_>>()
             .join("\n");
         Ok(Some(UpdateInfo {
-            version: tag.to_string(),
+            version: effective_ver,
             download_url,
             notes,
         }))
@@ -2435,7 +2451,7 @@ impl CoreClient {
             match self
                 .http
                 .get(url)
-                .header("User-Agent", "Vortex/1.2.3")
+                .header("User-Agent", "Vortex/1.2.4")
                 .send()
                 .await
             {
