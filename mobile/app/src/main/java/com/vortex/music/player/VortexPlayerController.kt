@@ -107,6 +107,19 @@ data class VortexUiState(
 }
 
 class VortexPlayerController(private val appContext: Context) {
+    companion object {
+        @Volatile
+        private var sharedInstance: VortexPlayerController? = null
+
+        fun getInstance(context: Context): VortexPlayerController {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: VortexPlayerController(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+        }
+    }
+
     private val errorHandler = CoroutineExceptionHandler { _, err ->
         _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
         showToast("Error: ${err.localizedMessage ?: err.javaClass.simpleName}")
@@ -129,10 +142,12 @@ class VortexPlayerController(private val appContext: Context) {
     private var unsavedListenedMs: Long = 0L
     private var toastJob: Job? = null
     private var consecutiveErrors: Int = 0
+    private var lastTrackEndedAtMs: Long = 0L
 
     init {
         VortexPlaybackService.onSkipNext = { nextTrack() }
         VortexPlaybackService.onSkipPrevious = { prevTrack() }
+        VortexPlaybackService.onTrackEnded = { onTrackEnded() }
         scope.launch {
             val idx = store.loadIndex()
             val activeId = idx.activeProfileId?.takeIf { id -> idx.profiles.any { it.id == id } }
@@ -501,6 +516,7 @@ class VortexPlayerController(private val appContext: Context) {
 
     private fun startCurrentTrack() {
         val track = _state.value.currentTrack ?: return
+        VortexPlaybackService.acquireTransitionWakeLock()
         playJob?.cancel()
         playJob = scope.launch {
             _state.update {
@@ -621,9 +637,18 @@ class VortexPlayerController(private val appContext: Context) {
                 .build()
 
             try {
-                ctrl.setMediaItem(item)
-                ctrl.prepare()
-                ctrl.play()
+                if (ctrl.isConnected) {
+                    ctrl.setMediaItem(item)
+                    ctrl.prepare()
+                    ctrl.play()
+                } else if (!VortexPlaybackService.playDirect(item)) {
+                    connectMediaSession()
+                    controller?.let { c ->
+                        c.setMediaItem(item)
+                        c.prepare()
+                        c.play()
+                    }
+                }
 
                 val cfg = _state.value.settings
                 VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
@@ -639,6 +664,7 @@ class VortexPlayerController(private val appContext: Context) {
                     )
                 }
             } catch (e: Throwable) {
+                VortexPlaybackService.releaseTransitionWakeLock()
                 _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                 showToast("Error al reproducir: ${e.localizedMessage ?: e.javaClass.simpleName}")
                 return@launch
@@ -679,6 +705,9 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     private fun onTrackEnded() {
+        val now = System.currentTimeMillis()
+        if (now - lastTrackEndedAtMs < 900L || _state.value.isLoadingTrack) return
+        lastTrackEndedAtMs = now
         val s = _state.value
         if (s.settings.repeat == RepeatMode.One) {
             seekTo(0L)

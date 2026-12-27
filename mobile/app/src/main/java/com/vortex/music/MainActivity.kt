@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        controller = VortexPlayerController(applicationContext)
+        controller = VortexPlayerController.getInstance(applicationContext)
         handleIncomingIntent(intent)
         requestInitialPermissions()
 

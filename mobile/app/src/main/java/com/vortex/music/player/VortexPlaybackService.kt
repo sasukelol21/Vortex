@@ -1,14 +1,17 @@
 package com.vortex.music.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -33,6 +36,7 @@ class VortexPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
     private var equalizer: Equalizer? = null
+    private var transitionWakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
@@ -46,8 +50,34 @@ class VortexPlaybackService : MediaSessionService() {
         var onSkipPrevious: (() -> Unit)? = null
 
         @Volatile
+        var onTrackEnded: (() -> Unit)? = null
+
+        @Volatile
         var currentUserAgent: String =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+        fun acquireTransitionWakeLock() {
+            instance?.acquireWakeLockInternal()
+        }
+
+        fun releaseTransitionWakeLock() {
+            instance?.releaseWakeLockInternal()
+        }
+
+        /** Direct playback hook inside the Foreground Service so track changes work even while screen is locked/Doze. */
+        fun playDirect(item: MediaItem): Boolean {
+            val svc = instance ?: return false
+            val exo = svc.player ?: return false
+            svc.mainHandler.post {
+                try {
+                    exo.setMediaItem(item)
+                    exo.prepare()
+                    exo.play()
+                } catch (_: Throwable) {
+                }
+            }
+            return true
+        }
 
         fun applyEqualizer(enabled: Boolean, bandsDb: List<Float>) {
             instance?.updateEqualizer(enabled, bandsDb)
@@ -90,8 +120,24 @@ class VortexPlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        // Directly detect track completion inside the Foreground Service and hold a partial WakeLock
+        // across the async track-resolution gap so the CPU & Wi-Fi never sleep before the next track starts!
+        exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_ENDED -> {
+                        acquireWakeLockInternal()
+                        mainHandler.post { onTrackEnded?.invoke() }
+                    }
+                    Player.STATE_READY -> {
+                        releaseWakeLockInternal()
+                    }
+                }
+            }
+        })
 
         player = exo
 
@@ -210,8 +256,35 @@ class VortexPlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    private fun acquireWakeLockInternal() {
+        try {
+            if (transitionWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                transitionWakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "Vortex::TrackTransitionWakeLock",
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            transitionWakeLock?.acquire(25_000L)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseWakeLockInternal() {
+        try {
+            transitionWakeLock?.let { wl ->
+                if (wl.isHeld) wl.release()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onDestroy() {
         instance = null
+        releaseWakeLockInternal()
+        transitionWakeLock = null
         try {
             equalizer?.release()
         } catch (_: Throwable) {
