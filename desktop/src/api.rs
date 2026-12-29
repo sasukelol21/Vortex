@@ -2451,7 +2451,7 @@ impl CoreClient {
             match self
                 .http
                 .get(url)
-                .header("User-Agent", "Vortex/1.2.4")
+                .header("User-Agent", "Vortex/1.2.8")
                 .send()
                 .await
             {
@@ -2930,23 +2930,95 @@ impl CoreClient {
         Some(found)
     }
 
-    async fn fetch_youtube_innertube(&self, video_id: &str) -> Result<PathBuf, String> {
-        let visitor = self.fetch_youtube_visitor_data().await;
-        let has_ffmpeg = self.conn.find_tool("ffmpeg.exe").is_some();
+    async fn fetch_youtube_player_visitor_id(&self, force_refresh: bool) -> Option<String> {
+        static PLAYER_VISITOR_CACHE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+        let lock = PLAYER_VISITOR_CACHE.get_or_init(|| Mutex::new(None));
+        if !force_refresh {
+            if let Ok(guard) = lock.lock() {
+                if let Some((ref v, at)) = *guard {
+                    if at.elapsed() < Duration::from_secs(4 * 3600) {
+                        return Some(v.clone());
+                    }
+                }
+            }
+        }
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB",
+                    "clientVersion": "2.20250219.01.00",
+                    "hl": "en"
+                }
+            }
+        });
+        let resp = self
+            .http
+            .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .timeout(Duration::from_secs(5))
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            )
+            .json(&body)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let v: Value = resp.json().await.ok()?;
+        let found = v
+            .pointer("/responseContext/visitorData")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())?
+            .to_string();
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some((found.clone(), Instant::now()));
+        }
+        Some(found)
+    }
 
-        struct YtClient {
-            name: &'static str,
-            id: &'static str,
-            version: &'static str,
-            ua: &'static str,
+    async fn fetch_youtube_innertube(&self, video_id: &str) -> Result<PathBuf, String> {
+        let has_ffmpeg = self.conn.find_tool("ffmpeg.exe").is_some();
+        let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        let ios_ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+        let vr_ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+
+        struct YtAttempt<'a> {
+            name: &'a str,
+            id: &'a str,
+            version: &'a str,
+            ua: &'a str,
+            html5_pref: bool,
+            visitor: Option<String>,
             extra: Value,
         }
-        let clients = [
-            YtClient {
+
+        let vis1 = self.fetch_youtube_player_visitor_id(false).await;
+        let mut attempts = vec![
+            YtAttempt {
+                name: "VISIONOS",
+                id: "101",
+                version: "1.02",
+                ua: vision_ua,
+                html5_pref: true,
+                visitor: vis1,
+                extra: json!({
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "userAgent": vision_ua,
+                    "timeZone": "UTC"
+                }),
+            },
+            YtAttempt {
                 name: "IOS",
                 id: "5",
                 version: "20.10.4",
-                ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                ua: ios_ua,
+                html5_pref: false,
+                visitor: None,
                 extra: json!({
                     "osName": "iPhone",
                     "osVersion": "18.3.2.22D82",
@@ -2954,11 +3026,13 @@ impl CoreClient {
                     "deviceModel": "iPhone16,2"
                 }),
             },
-            YtClient {
+            YtAttempt {
                 name: "ANDROID_VR",
                 id: "28",
                 version: "1.65.10",
-                ua: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                ua: vr_ua,
+                html5_pref: false,
+                visitor: None,
                 extra: json!({
                     "osName": "Android",
                     "osVersion": "12L",
@@ -2967,32 +3041,26 @@ impl CoreClient {
                     "androidSdkVersion": 32
                 }),
             },
-            YtClient {
-                name: "VISIONOS",
-                id: "101",
-                version: "1.02",
-                ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-                extra: json!({
-                    "osName": "visionOS",
-                    "osVersion": "26.5.23O471",
-                    "deviceMake": "Apple",
-                    "deviceModel": "RealityDevice17,1"
-                }),
-            },
         ];
 
-        for c in &clients {
+        // If the first VISIONOS attempt gets a 403/failed download, regenerate visitorData once and retry VISIONOS!
+        let mut retried_vision = false;
+        let mut idx = 0usize;
+        while idx < attempts.len() {
+            let c = &attempts[idx];
+            idx += 1;
+
             let mut client_obj = c.extra.clone();
             if let Some(map) = client_obj.as_object_mut() {
                 map.insert("clientName".into(), json!(c.name));
                 map.insert("clientVersion".into(), json!(c.version));
-                map.insert("hl".into(), json!("es"));
-                map.insert("gl".into(), json!("US"));
-                if let Some(ref v) = visitor {
+                map.insert("hl".into(), json!("en"));
+                map.insert("utcOffsetMinutes".into(), json!(0));
+                if let Some(ref v) = c.visitor {
                     map.insert("visitorData".into(), json!(v));
                 }
             }
-            let body = json!({
+            let mut body = json!({
                 "videoId": video_id,
                 "contentCheckOk": true,
                 "racyCheckOk": true,
@@ -3001,6 +3069,11 @@ impl CoreClient {
                     "user": { "lockedSafetyMode": false }
                 }
             });
+            if c.html5_pref {
+                body["playbackContext"] = json!({
+                    "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" }
+                });
+            }
 
             let mut req = self
                 .http
@@ -3011,7 +3084,7 @@ impl CoreClient {
                 .header("X-YouTube-Client-Version", c.version)
                 .header("Origin", "https://www.youtube.com")
                 .json(&body);
-            if let Some(ref v) = visitor {
+            if let Some(ref v) = c.visitor {
                 req = req.header("X-Goog-Visitor-Id", v);
             }
 
@@ -3039,7 +3112,7 @@ impl CoreClient {
                 continue;
             };
 
-            // Prefer audio/mp4 (native symphonia AAC/M4A decode); only allow webm/opus when ffmpeg is available
+            // Prefer audio/mp4 (itag 140 mp4a.40.2 AAC-LC native symphonia decode)
             let mut candidates: Vec<(&str, &str, u64, Option<u64>)> = formats
                 .iter()
                 .filter_map(|f| {
@@ -3065,7 +3138,7 @@ impl CoreClient {
                 b_mp4.cmp(&a_mp4).then_with(|| b.2.cmp(&a.2))
             });
 
-            for (stream_url, mime, _bitrate, clen) in candidates {
+            for (stream_url, mime, _bitrate, clen) in candidates.into_iter().take(2) {
                 let ext = if mime.starts_with("audio/mp4") { "m4a" } else { "webm" };
                 let target = self.conn.yt_cache_dir.join(format!("{video_id}.{ext}"));
                 let tmp = self.conn.yt_cache_dir.join(format!("{video_id}.{ext}.part"));
@@ -3077,28 +3150,57 @@ impl CoreClient {
                     }
                 }
             }
+
+            if c.name == "VISIONOS" && !retried_vision {
+                retried_vision = true;
+                if let Some(fresh_vis) = self.fetch_youtube_player_visitor_id(true).await {
+                    attempts.insert(
+                        idx,
+                        YtAttempt {
+                            name: "VISIONOS",
+                            id: "101",
+                            version: "1.02",
+                            ua: vision_ua,
+                            html5_pref: true,
+                            visitor: Some(fresh_vis),
+                            extra: json!({
+                                "osName": "visionOS",
+                                "osVersion": "26.5.23O471",
+                                "deviceMake": "Apple",
+                                "deviceModel": "RealityDevice17,1",
+                                "userAgent": vision_ua,
+                                "timeZone": "UTC"
+                            }),
+                        },
+                    );
+                }
+            }
         }
 
         Err("Innertube no pudo obtener un flujo reproducible".into())
     }
 
     async fn download_stream_ranged(&self, url: &str, ua: &str, content_len: Option<u64>) -> Result<Vec<u8>, String> {
-        // Parallel 4-way HTTP 206 ranged download over the shared pooled HTTP client (~3-4x faster!)
+        // Bounded 512 KB HTTP 206 parallel ranged download (up to 4 concurrent chunks)
+        // Verified start-to-end against YouTube's googlevideo CDN!
         if let Some(total) = content_len {
-            if total > 512 * 1024 && total < 64 * 1024 * 1024 {
-                let parts = 4u64;
-                let part_size = (total + parts - 1) / parts;
+            if total > 256 * 1024 && total < 64 * 1024 * 1024 {
+                const CHUNK: u64 = 512 * 1024;
+                let parts = (total + CHUNK - 1) / CHUNK;
+                let sem = Arc::new(tokio::sync::Semaphore::new(4));
                 let mut join_set = tokio::task::JoinSet::new();
                 for idx in 0..parts {
-                    let start = idx * part_size;
+                    let start = idx * CHUNK;
                     if start >= total {
                         break;
                     }
-                    let end = ((idx + 1) * part_size - 1).min(total - 1);
+                    let end = ((idx + 1) * CHUNK - 1).min(total - 1);
                     let http = self.http.clone();
                     let u = url.to_string();
                     let user_agent = ua.to_string();
+                    let permit_sem = sem.clone();
                     join_set.spawn(async move {
+                        let _permit = permit_sem.acquire_owned().await.map_err(|e| format!("{e}"))?;
                         let resp = http
                             .get(&u)
                             .timeout(Duration::from_secs(12))
@@ -3135,6 +3237,7 @@ impl CoreClient {
                         return Ok(out);
                     }
                 }
+                return Err("Descarga por bloques falló (HTTP 403/incompleta)".into());
             }
         }
         let resp = self
