@@ -14,6 +14,8 @@ mobile/local.properties
 *.iml
 *.jks
 *.keystore
+google-services.json
+*-firebase-adminsdk-*.json
 
 # Release binaries (upload via GitHub Releases)
 *.exe

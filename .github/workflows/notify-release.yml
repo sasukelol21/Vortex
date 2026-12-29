@@ -1,0 +1,144 @@
+name: Notify Vortex Mobile Updates
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to announce (e.g. 1.2.7)"
+        required: true
+        type: string
+
+jobs:
+  push-fcm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send instant FCM push to vortex_updates topic
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          node - <<'EOF'
+          const crypto = require('crypto');
+
+          async function main() {
+            const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT;
+            if (!saRaw) {
+              console.log('FIREBASE_SERVICE_ACCOUNT secret not configured; skipping.');
+              return;
+            }
+            const sa = JSON.parse(saRaw);
+
+            let version = (process.env.INPUT_VERSION || process.env.RELEASE_TAG || '')
+              .trim()
+              .replace(/^[vV]/, '');
+            let downloadUrl = '';
+
+            // When triggered by a Release, inspect assets so PC-only releases do not notify Android
+            if (!process.env.INPUT_VERSION && process.env.RELEASE_TAG) {
+              const relRes = await fetch(
+                `https://api.github.com/repos/${process.env.GITHUB_REPO}/releases/tags/${process.env.RELEASE_TAG}`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                    Accept: 'application/vnd.github+json',
+                    'User-Agent': 'Vortex-Release-Notifier',
+                  },
+                }
+              );
+              if (relRes.ok) {
+                const rel = await relRes.json();
+                const apk = (rel.assets || []).find((a) =>
+                  (a.name || '').toLowerCase().endsWith('.apk')
+                );
+                if (!apk) {
+                  console.log('No APK asset in this release; skipping mobile push.');
+                  return;
+                }
+                downloadUrl = apk.browser_download_url || '';
+                const m = (apk.name || '').match(/(\d+\.\d+\.\d+)/);
+                if (m) version = m[1];
+              }
+            }
+
+            if (!version) {
+              throw new Error('Could not determine version to announce.');
+            }
+
+            // 1. Sign Google OAuth2 JWT for Firebase Messaging scope
+            const now = Math.floor(Date.now() / 1000);
+            const b64u = (obj) =>
+              Buffer.from(JSON.stringify(obj))
+                .toString('base64')
+                .replace(/=/g, '')
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_');
+
+            const header = b64u({ alg: 'RS256', typ: 'JWT' });
+            const claim = b64u({
+              iss: sa.client_email,
+              scope: 'https://www.googleapis.com/auth/firebase.messaging',
+              aud: 'https://oauth2.googleapis.com/token',
+              iat: now,
+              exp: now + 3600,
+            });
+            const signer = crypto.createSign('RSA-SHA256');
+            signer.update(`${header}.${claim}`);
+            const sig = signer
+              .sign(sa.private_key, 'base64')
+              .replace(/=/g, '')
+              .replace(/\+/g, '-')
+              .replace(/\//g, '_');
+
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({
+                grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                assertion: `${header}.${claim}.${sig}`,
+              }),
+            });
+            const tokenData = await tokenRes.json();
+            if (!tokenRes.ok || !tokenData.access_token) {
+              throw new Error(`OAuth token error: ${tokenRes.status}`);
+            }
+
+            // 2. Send high-priority data-only FCM push to topic "vortex_updates"
+            const fcmUrl = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
+            const fcmRes = await fetch(fcmUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${tokenData.access_token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                message: {
+                  topic: 'vortex_updates',
+                  android: {
+                    priority: 'high',
+                  },
+                  data: {
+                    version,
+                    download_url: downloadUrl,
+                    notes: (process.env.RELEASE_BODY || '').slice(0, 300),
+                  },
+                },
+              }),
+            });
+            const fcmBody = await fcmRes.text();
+            if (!fcmRes.ok) {
+              throw new Error(`FCM HTTP ${fcmRes.status}: ${fcmBody}`);
+            }
+            console.log(`Instant FCM push sent for Vortex v${version}: ${fcmBody}`);
+          }
+
+          main().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
