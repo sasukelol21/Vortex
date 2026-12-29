@@ -766,10 +766,28 @@ class InnertubeClient {
         }
     }
 
+    private fun probeStreamReachable(url: String, userAgent: String): Boolean {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-4095")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                resp.isSuccessful
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /**
-     * Multi-strategy direct audio stream resolver (IOS 20.10.4 -> ANDROID_VR -> VISIONOS -> Piped API).
-     * IOS is tried first because it reliably serves full start-to-end M4A/AAC streams on YouTube Music tracks
-     * without mid-song 403 / LOGIN_REQUIRED rejections.
+     * Multi-strategy direct audio stream resolver with live HTTP 206 probe verification:
+     * 1) VISIONOS 1.02 + html5Preference + fresh WEB visitorData (verified HTTP 206 start, mid & end!)
+     * 2) VISIONOS retry with regenerated visitorData if the cached session returned 403
+     * 3) IOS 20.10.4 WITHOUT WEB visitorData (passing WEB visitorData to IOS causes 403!)
+     * 4) ANDROID_VR -> Piped API fallback
      */
     suspend fun resolveAudioStream(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -777,15 +795,41 @@ class InnertubeClient {
             if (cached.expiresAt > now) return@withContext cached.stream
         }
 
+        fun tryVisionOs(vis: String?): ResolvedStream? = tryInnertubePlayer(
+            videoId = videoId,
+            clientName = "VISIONOS",
+            clientVersion = "1.02",
+            clientIdHeader = "101",
+            userAgent = visionOsUa,
+            visitorData = vis,
+            includeHtml5Pref = true,
+            extraClientFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "RealityDevice17,1",
+                "userAgent" to visionOsUa,
+                "osName" to "visionOS",
+                "osVersion" to "26.5.23O471",
+                "timeZone" to "UTC",
+            ),
+        )
+
         val visitor = getVisitorData()
-        val resolved =
-            tryInnertubePlayer(
+        var resolved = tryVisionOs(visitor)
+        if (resolved == null) {
+            // Refresh visitorData once in case the cached session was rate-limited / 403
+            cachedVisitorData = null
+            visitorFetchedAt = 0L
+            resolved = tryVisionOs(getVisitorData())
+        }
+        if (resolved == null) {
+            // Never pass WEB visitorData to IOS (causes HTTP 403!)
+            resolved = tryInnertubePlayer(
                 videoId = videoId,
                 clientName = "IOS",
                 clientVersion = "20.10.4",
                 clientIdHeader = "5",
                 userAgent = iosUa,
-                visitorData = visitor,
+                visitorData = null,
                 includeHtml5Pref = false,
                 extraClientFields = mapOf(
                     "deviceMake" to "Apple",
@@ -794,39 +838,27 @@ class InnertubeClient {
                     "osVersion" to "18.3.2.22D82",
                 ),
             )
-                ?: tryInnertubePlayer(
-                    videoId = videoId,
-                    clientName = "ANDROID_VR",
-                    clientVersion = "1.65.10",
-                    clientIdHeader = "28",
-                    userAgent = androidVrUa,
-                    visitorData = visitor,
-                    includeHtml5Pref = false,
-                    extraClientFields = mapOf(
-                        "deviceMake" to "Oculus",
-                        "deviceModel" to "Quest 3",
-                        "osName" to "Android",
-                        "osVersion" to "12L",
-                    ),
-                )
-                ?: tryInnertubePlayer(
-                    videoId = videoId,
-                    clientName = "VISIONOS",
-                    clientVersion = "1.02",
-                    clientIdHeader = "101",
-                    userAgent = visionOsUa,
-                    visitorData = visitor,
-                    includeHtml5Pref = true,
-                    extraClientFields = mapOf(
-                        "deviceMake" to "Apple",
-                        "deviceModel" to "RealityDevice17,1",
-                        "userAgent" to visionOsUa,
-                        "osName" to "visionOS",
-                        "osVersion" to "26.5.23O471",
-                        "timeZone" to "UTC",
-                    ),
-                )
-                ?: tryPipedFallback(videoId)
+        }
+        if (resolved == null) {
+            resolved = tryInnertubePlayer(
+                videoId = videoId,
+                clientName = "ANDROID_VR",
+                clientVersion = "1.65.10",
+                clientIdHeader = "28",
+                userAgent = androidVrUa,
+                visitorData = null,
+                includeHtml5Pref = false,
+                extraClientFields = mapOf(
+                    "deviceMake" to "Oculus",
+                    "deviceModel" to "Quest 3",
+                    "osName" to "Android",
+                    "osVersion" to "12L",
+                ),
+            )
+        }
+        if (resolved == null) {
+            resolved = tryPipedFallback(videoId)
+        }
 
         if (resolved != null) {
             streamCache[videoId] = CachedStream(resolved, now + 90L * 60L * 1000L)
@@ -912,12 +944,14 @@ class InnertubeClient {
                     Triple(url, bitrate + bonus, approxDur)
                 }.sortedByDescending { it.second }
 
-                candidates.firstOrNull()?.let { (url, _, approxDur) ->
-                    return ResolvedStream(url = url, durationMs = durMs ?: approxDur, userAgent = userAgent)
+                for ((url, _, approxDur) in candidates.take(2)) {
+                    if (probeStreamReachable(url, userAgent)) {
+                        return ResolvedStream(url = url, durationMs = durMs ?: approxDur, userAgent = userAgent)
+                    }
                 }
 
                 val hls = sd["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull
-                if (!hls.isNullOrBlank()) {
+                if (!hls.isNullOrBlank() && probeStreamReachable(hls, userAgent)) {
                     return ResolvedStream(url = hls, durationMs = durMs, userAgent = userAgent)
                 }
                 null

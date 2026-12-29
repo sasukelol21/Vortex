@@ -32,7 +32,7 @@ class VortexChunkedDataSource(
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     companion object {
-        private const val CHUNK_BYTES: Long = 2L * 1024L * 1024L // 2 MB bounded chunks (4x fewer HTTP roundtrips)
+        private const val CHUNK_BYTES: Long = 512L * 1024L // 512 KB bounded chunks (verified HTTP 206 start-to-end)
         private const val MAX_RETRIES = 3
     }
 
