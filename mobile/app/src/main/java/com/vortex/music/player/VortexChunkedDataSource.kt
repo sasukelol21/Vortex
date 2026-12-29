@@ -32,7 +32,8 @@ class VortexChunkedDataSource(
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     companion object {
-        private const val CHUNK_BYTES: Long = 512L * 1024L // 512 KB per bounded CDN chunk
+        private const val CHUNK_BYTES: Long = 2L * 1024L * 1024L // 2 MB bounded chunks (4x fewer HTTP roundtrips)
+        private const val MAX_RETRIES = 3
     }
 
     private var delegate: DataSource? = null
@@ -64,13 +65,17 @@ class VortexChunkedDataSource(
         val clen = uri.getQueryParameter("clen")?.toLongOrNull()
         totalLength = clen ?: C.LENGTH_UNSET.toLong()
 
-        // Open first bounded chunk immediately
-        openNextChunk(dataSpec)
-
         bytesRemaining = when {
             dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
             totalLength != C.LENGTH_UNSET.toLong() -> (totalLength - currentPos).coerceAtLeast(0L)
             else -> C.LENGTH_UNSET.toLong()
+        }
+
+        // Open first bounded chunk immediately (with automatic retries)
+        openNextChunk(dataSpec)
+
+        if (bytesRemaining == C.LENGTH_UNSET.toLong() && totalLength != C.LENGTH_UNSET.toLong()) {
+            bytesRemaining = (totalLength - currentPos).coerceAtLeast(0L)
         }
 
         openedChunked = true
@@ -98,35 +103,66 @@ class VortexChunkedDataSource(
             return
         }
 
-        val req = Request.Builder()
-            .url(baseUrl)
-            .header("User-Agent", userAgentProvider(currentUri ?: Uri.EMPTY))
-            .header("Range", "bytes=$currentPos-$chunkEnd")
-            .get()
-            .build()
+        val ua = userAgentProvider(currentUri ?: Uri.EMPTY)
+        var lastError: IOException? = null
+        for (attempt in 0 until MAX_RETRIES) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(250L * attempt * attempt)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while retrying YouTube chunk")
+                }
+            }
+            try {
+                // On retry #1+, also try `&range=start-end` query param (some googlevideo edges reject HTTP Range header)
+                val req = if (attempt == 1) {
+                    val sep = if (baseUrl.contains('?')) '&' else '?'
+                    Request.Builder()
+                        .url("$baseUrl${sep}range=$currentPos-$chunkEnd")
+                        .header("User-Agent", ua)
+                        .get()
+                        .build()
+                } else {
+                    Request.Builder()
+                        .url(baseUrl)
+                        .header("User-Agent", ua)
+                        .header("Range", "bytes=$currentPos-$chunkEnd")
+                        .get()
+                        .build()
+                }
 
-        val resp = okHttp.newCall(req).execute()
-        if (!resp.isSuccessful) {
-            val code = resp.code
-            resp.close()
-            throw IOException("YouTube chunk HTTP $code at range=$currentPos-$chunkEnd")
-        }
+                val resp = okHttp.newCall(req).execute()
+                if (!resp.isSuccessful) {
+                    val code = resp.code
+                    resp.close()
+                    lastError = IOException("YouTube chunk HTTP $code at range=$currentPos-$chunkEnd")
+                    continue
+                }
 
-        // If `clen` was missing, infer total length from Content-Range or Content-Length
-        if (totalLength == C.LENGTH_UNSET.toLong()) {
-            val cr = resp.header("Content-Range")
-            val parsedTotal = cr?.substringAfter('/', "")?.toLongOrNull()
-            if (parsedTotal != null && parsedTotal > 0L) {
-                totalLength = parsedTotal
+                // If `clen` was missing, infer total length from Content-Range
+                if (totalLength == C.LENGTH_UNSET.toLong()) {
+                    val cr = resp.header("Content-Range")
+                    val parsedTotal = cr?.substringAfter('/', "")?.toLongOrNull()
+                    if (parsedTotal != null && parsedTotal > 0L) {
+                        totalLength = parsedTotal
+                    }
+                }
+
+                val body = resp.body
+                if (body == null) {
+                    resp.close()
+                    lastError = IOException("Empty YouTube chunk body")
+                    continue
+                }
+                activeResponse = resp
+                activeStream = body.byteStream()
+                return
+            } catch (e: IOException) {
+                lastError = e
             }
         }
-
-        val body = resp.body ?: run {
-            resp.close()
-            throw IOException("Empty YouTube chunk body")
-        }
-        activeResponse = resp
-        activeStream = body.byteStream()
+        throw lastError ?: IOException("Failed to fetch YouTube chunk at $currentPos-$chunkEnd")
     }
 
     override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
@@ -143,34 +179,40 @@ class VortexChunkedDataSource(
             readLength
         }
 
-        var stream = activeStream
-        if (stream == null) {
-            openNextChunk(null)
-            stream = activeStream ?: return C.RESULT_END_OF_INPUT
-        }
+        for (attempt in 0 until 2) {
+            var stream = activeStream
+            if (stream == null) {
+                openNextChunk(null)
+                stream = activeStream ?: return C.RESULT_END_OF_INPUT
+            }
 
-        var n = stream.read(buffer, offset, toRead)
-        if (n == -1) {
-            // Current 512 KB chunk finished — seamlessly fetch next 512 KB chunk!
+            val n = try {
+                stream.read(buffer, offset, toRead)
+            } catch (e: IOException) {
+                closeActiveResponse()
+                if (attempt == 0) {
+                    continue
+                }
+                throw e
+            }
+
+            if (n > 0) {
+                currentPos += n
+                if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+                    bytesRemaining = (bytesRemaining - n).coerceAtLeast(0L)
+                }
+                bytesTransferred(n)
+                return n
+            }
+
+            // Current bounded chunk finished — check if we truly reached EOF or need next chunk
             closeActiveResponse()
+            if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
             if (totalLength != C.LENGTH_UNSET.toLong() && currentPos >= totalLength) {
                 return C.RESULT_END_OF_INPUT
             }
-            if (bytesRemaining == 0L) {
-                return C.RESULT_END_OF_INPUT
-            }
-            openNextChunk(null)
-            stream = activeStream ?: return C.RESULT_END_OF_INPUT
-            n = stream.read(buffer, offset, toRead)
-            if (n == -1) return C.RESULT_END_OF_INPUT
         }
-
-        currentPos += n
-        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
-            bytesRemaining = (bytesRemaining - n).coerceAtLeast(0L)
-        }
-        bytesTransferred(n)
-        return n
+        return C.RESULT_END_OF_INPUT
     }
 
     override fun getUri(): Uri? = delegate?.uri ?: currentUri

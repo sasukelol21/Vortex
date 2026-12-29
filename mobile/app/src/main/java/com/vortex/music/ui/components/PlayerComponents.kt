@@ -147,6 +147,8 @@ fun TrackRowItem(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isLiked: Boolean = false,
+    onToggleLike: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -182,7 +184,17 @@ fun TrackRowItem(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onMoreClick) {
+        if (onToggleLike != null) {
+            IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = "Me gusta",
+                    tint = if (isLiked) palette.accent else palette.ink3,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        IconButton(onClick = onMoreClick, modifier = Modifier.size(36.dp)) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "Opciones",

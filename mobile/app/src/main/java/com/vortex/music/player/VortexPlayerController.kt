@@ -137,6 +137,7 @@ class VortexPlayerController(private val appContext: Context) {
     private var controller: MediaController? = null
     private var playJob: Job? = null
     private var prequeueJob: Job? = null
+    private var artistAllSongsJob: Job? = null
     private var searchJob: Job? = null
     private var sleepDeadlineMs: Long? = null
     private var lastTickAtMs: Long = System.currentTimeMillis()
@@ -144,8 +145,10 @@ class VortexPlayerController(private val appContext: Context) {
     private var toastJob: Job? = null
     private var consecutiveErrors: Int = 0
     private var lastTrackEndedAtMs: Long = 0L
+    private var retriedTrackId: String? = null
     private var prequeuedNextIndex: Int = -1
     private var prequeuedTrackId: String? = null
+    private val spToYtCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     init {
         VortexPlaybackService.onSkipNext = { nextTrack() }
@@ -212,6 +215,17 @@ class VortexPlayerController(private val appContext: Context) {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    val curTrack = _state.value.currentTrack
+                    val resumePos = (ctrl.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs).coerceAtLeast(0L)
+                    // Mid-song recovery: NEVER skip to the next song on a transient chunk/stream error!
+                    // Instead, invalidate the cached URL, re-resolve a fresh stream for the SAME song, and resume at resumePos!
+                    if (curTrack != null && retriedTrackId != curTrack.id) {
+                        retriedTrackId = curTrack.id
+                        val ytId = if (curTrack.id.startsWith("sp:")) spToYtCache[curTrack.id] else curTrack.id
+                        if (!ytId.isNullOrBlank()) api.invalidateStreamCache(ytId)
+                        startCurrentTrack(resumeFromMs = resumePos)
+                        return
+                    }
                     _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                     consecutiveErrors += 1
                     if (consecutiveErrors <= 2 && _state.value.queue.size > 1) {
@@ -512,6 +526,31 @@ class VortexPlayerController(private val appContext: Context) {
         showToast(VortexI18n.t("«${track.title}» añadida a la cola", "\"${track.title}\" added to queue"))
     }
 
+    fun enqueueAll(tracks: List<TrackItem>) {
+        if (tracks.isEmpty()) return
+        val s = _state.value
+        if (s.queue.isEmpty() || s.queueIndex < 0) {
+            playFromList(tracks, 0)
+            return
+        }
+        _state.update { it.copy(queue = it.queue + tracks) }
+        prequeueNextTrack()
+        showToast(VortexI18n.t("${tracks.size} canciones añadidas a la cola", "${tracks.size} songs added to queue"))
+    }
+
+    fun saveTracksAsPlaylist(title: String, tracks: List<TrackItem>) {
+        if (tracks.isEmpty()) return
+        val clean = title.trim().ifBlank { "Playlist" }
+        val pl = Playlist(
+            id = "pl-${System.currentTimeMillis()}-${Random.nextInt(1000, 9999)}",
+            title = clean,
+            tracks = tracks.distinctBy { it.id },
+        )
+        _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+        persistAsync()
+        showToast(VortexI18n.t("Playlist «$clean» guardada (${pl.tracks.size} pistas)", "Saved playlist \"$clean\" (${pl.tracks.size} tracks)"))
+    }
+
     fun removeFromQueue(index: Int) {
         val s = _state.value
         if (index !in s.queue.indices || index == s.queueIndex) return
@@ -546,7 +585,16 @@ class VortexPlayerController(private val appContext: Context) {
                 }
             }
             else -> {
-                val stream = api.resolveAudioStream(track.id)
+                val ytId = if (track.id.startsWith("sp:")) {
+                    spToYtCache[track.id] ?: run {
+                        val hit = api.searchFirstSongFast("${track.artist} ${track.title}") ?: return null
+                        spToYtCache[track.id] = hit.id
+                        hit.id
+                    }
+                } else {
+                    track.id
+                }
+                val stream = api.resolveAudioStream(ytId)
                 if (stream != null) {
                     VortexPlaybackService.registerUserAgent(stream.url, stream.userAgent)
                     mediaUri = Uri.parse(stream.url)
@@ -683,49 +731,54 @@ class VortexPlayerController(private val appContext: Context) {
         prequeueNextTrack()
     }
 
-    private fun startCurrentTrack() {
+    private fun startCurrentTrack(resumeFromMs: Long = 0L) {
         val track = _state.value.currentTrack ?: return
         VortexPlaybackService.acquireTransitionWakeLock()
         playJob?.cancel()
         prequeueJob?.cancel()
         prequeuedNextIndex = -1
         prequeuedTrackId = null
+        if (resumeFromMs == 0L) {
+            retriedTrackId = null
+        }
         playJob = scope.launch {
             _state.update {
                 it.copy(
                     isLoadingTrack = true,
-                    positionMs = 0L,
-                    durationMs = track.durationMs,
-                    lyrics = emptyList(),
-                    lyricsLoading = true,
+                    positionMs = resumeFromMs,
+                    durationMs = if (track.durationMs > 0L) track.durationMs else it.durationMs,
+                    lyrics = if (resumeFromMs > 0L) it.lyrics else emptyList(),
+                    lyricsLoading = resumeFromMs == 0L,
                 )
             }
 
-            // Record history & stats immediately
-            _state.update { s ->
-                val newHist = (listOf(track) + s.history.filterNot { it.id == track.id }).take(80)
-                val byArtist = s.stats.playsByArtist.toMutableMap().apply {
-                    put(track.artist, (get(track.artist) ?: 0) + 1)
+            if (resumeFromMs == 0L) {
+                // Record history & stats immediately
+                _state.update { s ->
+                    val newHist = (listOf(track) + s.history.filterNot { it.id == track.id }).take(80)
+                    val byArtist = s.stats.playsByArtist.toMutableMap().apply {
+                        put(track.artist, (get(track.artist) ?: 0) + 1)
+                    }
+                    val byTrack = s.stats.playsByTrack.toMutableMap().apply {
+                        put(track.title, (get(track.title) ?: 0) + 1)
+                    }
+                    s.copy(
+                        history = newHist,
+                        stats = s.stats.copy(
+                            totalPlays = s.stats.totalPlays + 1,
+                            playsByArtist = byArtist,
+                            playsByTrack = byTrack,
+                        ),
+                    )
                 }
-                val byTrack = s.stats.playsByTrack.toMutableMap().apply {
-                    put(track.title, (get(track.title) ?: 0) + 1)
-                }
-                s.copy(
-                    history = newHist,
-                    stats = s.stats.copy(
-                        totalPlays = s.stats.totalPlays + 1,
-                        playsByArtist = byArtist,
-                        playsByTrack = byTrack,
-                    ),
-                )
-            }
-            persistAsync()
+                persistAsync()
 
-            // Load synced lyrics in parallel!
-            launch {
-                val lines = api.fetchLyrics(track)
-                if (_state.value.currentTrack?.id == track.id) {
-                    _state.update { it.copy(lyrics = lines, lyricsLoading = false) }
+                // Load synced lyrics in parallel!
+                launch {
+                    val lines = api.fetchLyrics(track)
+                    if (_state.value.currentTrack?.id == track.id) {
+                        _state.update { it.copy(lyrics = lines, lyricsLoading = false) }
+                    }
                 }
             }
 
@@ -751,13 +804,17 @@ class VortexPlayerController(private val appContext: Context) {
 
             try {
                 if (ctrl.isConnected) {
-                    ctrl.setMediaItem(item)
+                    if (resumeFromMs > 0L) {
+                        ctrl.setMediaItem(item, resumeFromMs)
+                    } else {
+                        ctrl.setMediaItem(item)
+                    }
                     ctrl.prepare()
                     ctrl.play()
                 } else if (!VortexPlaybackService.playDirect(item)) {
                     connectMediaSession()
                     controller?.let { c ->
-                        c.setMediaItem(item)
+                        if (resumeFromMs > 0L) c.setMediaItem(item, resumeFromMs) else c.setMediaItem(item)
                         c.prepare()
                         c.play()
                     }
@@ -1035,15 +1092,22 @@ class VortexPlayerController(private val appContext: Context) {
             }
             if (!fromTyping) persistAsync()
 
-            val localMatches = _state.value.localTracks.filter {
-                it.title.contains(q, true) || it.artist.contains(q, true)
+            val localMatches = (_state.value.localTracks + _state.value.likedTracks + _state.value.history)
+                .distinctBy { it.id }
+                .filter { it.title.contains(q, true) || it.artist.contains(q, true) }
+
+            // Show instant 0 ms local/library matches immediately while YouTube Music loads!
+            if (localMatches.isNotEmpty() && _state.value.searchBundle.songs.isEmpty()) {
+                _state.update { s ->
+                    s.copy(searchBundle = s.searchBundle.copy(songs = localMatches.take(6)))
+                }
             }
 
-            // Fire YouTube Music & SoundCloud in parallel, but render YouTube + Local IMMEDIATELY
-            // so SoundCloud's JS client_id lookup NEVER slows down search!
+            // Fire YouTube Music & SoundCloud in parallel, rendering YouTube + Local IMMEDIATELY
+            // so SoundCloud NEVER slows down search!
             val ytDeferred = async { api.search(q) }
             val scDeferred = async {
-                kotlinx.coroutines.withTimeoutOrNull(4500L) { sc.searchTracks(q, limit = 15) } ?: emptyList()
+                kotlinx.coroutines.withTimeoutOrNull(3500L) { sc.searchTracks(q, limit = 15) } ?: emptyList()
             }
 
             val bundle = ytDeferred.await()
@@ -1072,6 +1136,7 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     fun openArtist(artistId: String?, name: String, coverUrl: String?) {
+        artistAllSongsJob?.cancel()
         scope.launch {
             _state.update {
                 it.copy(
@@ -1081,11 +1146,30 @@ class VortexPlayerController(private val appContext: Context) {
                         name = name,
                         coverUrl = coverUrl,
                         bannerUrl = coverUrl,
+                        allTracksLoading = true,
                     ),
                 )
             }
             val page = api.fetchArtistPage(artistId, name, coverUrl)
             _state.update { it.copy(activeArtist = page, artistLoading = false) }
+
+            // Stage 2 background fetch: load ALL songs of the artist (past 100, up to 500+ across discography!)
+            artistAllSongsJob = scope.launch {
+                val all = api.fetchArtistAllSongs(page)
+                _state.update { s ->
+                    val cur = s.activeArtist
+                    if (cur != null && cur.id == page.id && cur.name == page.name) {
+                        val mergedTracks = if (cur.tracks.size < 10 && all.isNotEmpty()) all.take(15) else cur.tracks
+                        s.copy(
+                            activeArtist = cur.copy(
+                                tracks = mergedTracks,
+                                allTracks = if (all.isNotEmpty()) all else cur.tracks,
+                                allTracksLoading = false,
+                            )
+                        )
+                    } else s
+                }
+            }
         }
     }
 

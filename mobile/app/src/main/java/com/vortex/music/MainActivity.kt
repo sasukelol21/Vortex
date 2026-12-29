@@ -260,6 +260,10 @@ private fun VortexMobileRoot(
                             controller.openAlbum(id, title, cover)
                             detailScreen = DetailScreen.Album
                         },
+                        onOpenArtist = { id, name, cover ->
+                            controller.openArtist(id, name, cover)
+                            detailScreen = DetailScreen.Artist
+                        },
                         bottomInsetPadding = bottomInsetPadding,
                     )
 

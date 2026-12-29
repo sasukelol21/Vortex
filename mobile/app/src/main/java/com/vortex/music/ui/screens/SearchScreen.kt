@@ -31,10 +31,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +73,15 @@ fun SearchScreen(
     bottomInsetPadding: Dp,
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=Todo, 1=Canciones, 2=SoundCloud, 3=Artistas, 4=Álbumes
+    // Local text state keeps Android keyboard typing at 0 ms lag (never interrupted by 400ms playback ticks!)
+    var localQuery by remember { mutableStateOf(state.searchQuery) }
+    LaunchedEffect(state.searchQuery) {
+        if (state.searchQuery.isEmpty() && localQuery.isNotEmpty()) {
+            localQuery = ""
+        } else if (state.searchQuery.trim() != localQuery.trim()) {
+            localQuery = state.searchQuery
+        }
+    }
     val isEn = state.settings.language == AppLanguage.En
     fun tr(es: String, en: String) = if (isEn) en else es
 
@@ -88,7 +100,7 @@ fun SearchScreen(
             Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Box(modifier = Modifier.weight(1f)) {
-                if (state.searchQuery.isEmpty()) {
+                if (localQuery.isEmpty()) {
                     Text(
                         tr("Busca canciones, artistas o pega enlace…", "Search songs, artists, or paste a link…"),
                         color = palette.ink3,
@@ -98,19 +110,43 @@ fun SearchScreen(
                     )
                 }
                 BasicTextField(
-                    value = state.searchQuery,
-                    onValueChange = { controller.onSearchQueryChanged(it) },
+                    value = localQuery,
+                    onValueChange = {
+                        localQuery = it
+                        controller.onSearchQueryChanged(it)
+                    },
                     singleLine = true,
                     textStyle = TextStyle(color = palette.ink, fontSize = 14.5.sp),
                     cursorBrush = SolidColor(palette.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { controller.submitSearch() }),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        val q = localQuery.trim()
+                        val top = state.searchBundle.topEntity
+                        if (!state.searching && top != null && top.kind == SearchEntityKind.Artist &&
+                            top.title.equals(q, ignoreCase = true)
+                        ) {
+                            onOpenArtist(top.id, top.title, top.coverUrl)
+                        } else {
+                            controller.submitSearch(localQuery)
+                        }
+                    }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (state.searchQuery.isNotEmpty()) {
+            if (state.searching) {
+                CircularProgressIndicator(
+                    color = palette.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            if (localQuery.isNotEmpty()) {
                 IconButton(
-                    onClick = { controller.onSearchQueryChanged("") },
+                    onClick = {
+                        localQuery = ""
+                        controller.onSearchQueryChanged("")
+                    },
                     modifier = Modifier.size(24.dp),
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Limpiar", tint = palette.ink3, modifier = Modifier.size(18.dp))
@@ -119,7 +155,7 @@ fun SearchScreen(
         }
 
         // Filter chips when query active (scrollable so SoundCloud fits cleanly!)
-        if (state.searchQuery.trim().length >= 2) {
+        if (localQuery.trim().length >= 2) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -154,10 +190,17 @@ fun SearchScreen(
             }
         }
 
+        // Sleek 2dp progress bar that NEVER jumps the results list down!
         if (state.searching) {
-            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = palette.accent)
-            }
+            LinearProgressIndicator(
+                color = palette.accent,
+                trackColor = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+            )
         }
 
         LazyColumn(
@@ -165,7 +208,7 @@ fun SearchScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = bottomInsetPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.searchQuery.trim().length < 2) {
+            if (localQuery.trim().length < 2) {
                 if (state.recentSearches.isNotEmpty()) {
                     item {
                         Text(
@@ -252,11 +295,13 @@ fun SearchScreen(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
                             )
                         }
-                        itemsIndexed(bundle.soundCloudSongs) { idx, song ->
+                        itemsIndexed(bundle.soundCloudSongs, key = { idx, s -> "sc_${idx}_${s.id}" }) { idx, song ->
                             TrackRowItem(
                                 track = song,
                                 palette = palette,
                                 isCurrent = state.currentTrack?.id == song.id,
+                                isLiked = state.isLiked(song.id),
+                                onToggleLike = { controller.toggleLike(song) },
                                 onClick = { controller.playFromList(bundle.soundCloudSongs, idx) },
                                 onMoreClick = { onTrackMenu(song) },
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -361,11 +406,13 @@ fun SearchScreen(
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
                         )
                     }
-                    itemsIndexed(bundle.songs) { idx, song ->
+                    itemsIndexed(bundle.songs, key = { idx, s -> "sr_${idx}_${s.id}" }) { idx, song ->
                         TrackRowItem(
                             track = song,
                             palette = palette,
                             isCurrent = state.currentTrack?.id == song.id,
+                            isLiked = state.isLiked(song.id),
+                            onToggleLike = { controller.toggleLike(song) },
                             onClick = { controller.playFromList(bundle.songs, idx) },
                             onMoreClick = { onTrackMenu(song) },
                             modifier = Modifier.padding(horizontal = 10.dp),

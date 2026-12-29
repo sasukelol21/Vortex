@@ -63,7 +63,12 @@ data class ArtistPage(
     val coverUrl: String? = null,
     val bannerUrl: String? = null,
     val tracks: List<TrackItem> = emptyList(),
+    val allTracks: List<TrackItem> = emptyList(),
+    val allTracksLoading: Boolean = false,
     val albums: List<SearchEntity> = emptyList(),
+    val similarArtists: List<SearchEntity> = emptyList(),
+    val songsBrowseId: String? = null,
+    val songsParams: String? = null,
 )
 
 data class AlbumPage(

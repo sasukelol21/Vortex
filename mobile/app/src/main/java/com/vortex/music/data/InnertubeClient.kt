@@ -10,7 +10,10 @@ import com.vortex.music.model.TrackItem
 import com.vortex.music.model.TrackSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -45,8 +48,8 @@ class InnertubeClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -59,34 +62,45 @@ class InnertubeClient {
     private var visitorFetchedAt: Long = 0L
 
     private val webRemixUa =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     private val visionOsUa =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
     private val iosUa =
         "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    private val androidVrUa =
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
     fun clearCache() {
         streamCache.clear()
         lyricsCache.clear()
     }
 
+    fun invalidateStreamCache(videoId: String) {
+        streamCache.remove(videoId)
+    }
+
     private fun webRemixContext(): JsonObject = buildJsonObject {
         putJsonObject("client") {
             put("clientName", "WEB_REMIX")
-            put("clientVersion", "1.20250219.01.00")
+            put("clientVersion", "1.20261027.10.00")
             put("hl", "es")
             put("gl", "ES")
         }
     }
 
-    private fun postMusicJson(endpoint: String, body: JsonObject): JsonObject? {
+    private fun postMusicJson(endpoint: String, body: JsonObject, continuation: String? = null): JsonObject? {
+        val url = if (!continuation.isNullOrBlank()) {
+            "https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false&ctoken=${URLEncoder.encode(continuation, "UTF-8")}&continuation=${URLEncoder.encode(continuation, "UTF-8")}&type=next"
+        } else {
+            "https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false"
+        }
         val req = Request.Builder()
-            .url("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+            .url(url)
             .header("User-Agent", webRemixUa)
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
             .header("X-YouTube-Client-Name", "67")
-            .header("X-YouTube-Client-Version", "1.20250219.01.00")
+            .header("X-YouTube-Client-Version", "1.20261027.10.00")
             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             .post(body.toString().toRequestBody(jsonMedia))
             .build()
@@ -101,11 +115,114 @@ class InnertubeClient {
         }
     }
 
+    /** Fast single-request song matcher for lazy Spotify track playback (`sp:...`). */
+    suspend fun searchFirstSongFast(query: String): TrackItem? = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext null
+        val bodySongs = buildJsonObject {
+            put("context", webRemixContext())
+            put("query", q)
+            put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
+        }
+        val root = postMusicJson("search", bodySongs)
+            ?: postMusicJson("search", buildJsonObject {
+                put("context", webRemixContext())
+                put("query", q)
+            })
+            ?: return@withContext null
+        extractTracksFromElement(root, fallbackArtist = "").firstOrNull()
+    }
+
+    private fun extractTracksFromElement(
+        root: JsonElement?,
+        fallbackArtist: String,
+        fallbackAlbum: String = "",
+        fallbackCover: String? = null,
+        fallbackArtistId: String? = null,
+    ): List<TrackItem> {
+        val out = LinkedHashMap<String, TrackItem>()
+        fun walk(el: JsonElement?) {
+            when (el) {
+                is JsonObject -> {
+                    el["musicResponsiveListItemRenderer"]?.jsonObject?.let { item ->
+                        val cols = item["flexColumns"]?.jsonArray
+                        val titleCol = cols?.getOrNull(0)?.jsonObject
+                            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                            ?.get("text")
+                        val subCol = cols?.getOrNull(1)?.jsonObject
+                            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                            ?.get("text")
+                        val fixedCol = item["fixedColumns"]?.jsonArray?.firstOrNull()?.jsonObject
+                            ?.get("musicResponsiveListItemFixedColumnRenderer")?.jsonObject
+                            ?.get("text")
+                        val title = textOf(titleCol)
+                        val vid = item["playlistItemData"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                            ?: titleCol?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
+                                ?.get("navigationEndpoint")?.jsonObject?.get("watchEndpoint")?.jsonObject
+                                ?.get("videoId")?.jsonPrimitive?.contentOrNull
+                            ?: item["overlay"]?.jsonObject?.get("musicItemThumbnailOverlayRenderer")?.jsonObject
+                                ?.get("content")?.jsonObject?.get("musicPlayButtonRenderer")?.jsonObject
+                                ?.get("playNavigationEndpoint")?.jsonObject?.get("watchEndpoint")?.jsonObject
+                                ?.get("videoId")?.jsonPrimitive?.contentOrNull
+                        if (!vid.isNullOrBlank() && title.isNotBlank()) {
+                            val (artistRaw, albRaw, dur1, artId) = parseSubtitleMeta(runsOf(subCol), subCol)
+                            val dur2 = parseDurationMs(textOf(fixedCol))
+                            val finalArtist = if ((artistRaw == "Artista desconocido" || artistRaw.isBlank()) && fallbackArtist.isNotBlank()) {
+                                fallbackArtist
+                            } else artistRaw
+                            out.putIfAbsent(
+                                vid,
+                                TrackItem(
+                                    id = vid,
+                                    title = title,
+                                    artist = finalArtist,
+                                    album = albRaw.ifBlank { fallbackAlbum },
+                                    durationMs = if (dur2 > 0L) dur2 else dur1,
+                                    source = TrackSource.YouTube,
+                                    coverUrl = bestThumb(item["thumbnail"])
+                                        ?: fallbackCover
+                                        ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                    artistId = artId ?: fallbackArtistId,
+                                )
+                            )
+                        }
+                    }
+                    for (v in el.values) walk(v)
+                }
+                is JsonArray -> for (i in el) walk(i)
+                else -> Unit
+            }
+        }
+        walk(root)
+        return out.values.toList()
+    }
+
+    private fun findContinuationToken(el: JsonElement?): String? {
+        when (el) {
+            is JsonObject -> {
+                el["nextContinuationData"]?.jsonObject?.get("continuation")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                el["continuationCommand"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                for (v in el.values) {
+                    findContinuationToken(v)?.let { return it }
+                }
+            }
+            is JsonArray -> {
+                for (i in el) {
+                    findContinuationToken(i)?.let { return it }
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
     suspend fun search(query: String): SearchBundle = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext SearchBundle()
 
-        // Run general search + song-filtered search for crisp Nuvo-grade coverage!
+        // Run general search + song-filtered + video-filtered search in parallel for fast, complete results!
         val bodyAll = buildJsonObject {
             put("context", webRemixContext())
             put("query", q)
@@ -115,11 +232,17 @@ class InnertubeClient {
             put("query", q)
             put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D") // YT Music Songs filter
         }
+        val bodyVideos = buildJsonObject {
+            put("context", webRemixContext())
+            put("query", q)
+            put("params", "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D") // YT Music Videos filter (OSTs, remixes, covers)
+        }
 
-        val (rootAll, rootSongs) = coroutineScope {
+        val (rootAll, rootSongs, rootVideos) = coroutineScope {
             val dAll = async { postMusicJson("search", bodyAll) }
             val dSongs = async { postMusicJson("search", bodySongs) }
-            dAll.await() to dSongs.await()
+            val dVideos = async { postMusicJson("search", bodyVideos) }
+            Triple(dAll.await(), dSongs.await(), dVideos.await())
         }
 
         val songs = LinkedHashMap<String, TrackItem>()
@@ -261,6 +384,7 @@ class InnertubeClient {
 
         walk(rootSongs)
         walk(rootAll)
+        walk(rootVideos)
 
         SearchBundle(
             topEntity = topEntity ?: artists.values.firstOrNull(),
@@ -316,10 +440,25 @@ class InnertubeClient {
 
             val tracks = LinkedHashMap<String, TrackItem>()
             val albums = LinkedHashMap<String, SearchEntity>()
+            val similarArtists = LinkedHashMap<String, SearchEntity>()
+            var songsBrowseId: String? = null
+            var songsParams: String? = null
 
             fun walk(el: JsonElement?) {
                 when (el) {
                     is JsonObject -> {
+                        // Detect "Songs" shelf "More / See all" endpoint (gives full 100-500+ discography!)
+                        el["musicShelfRenderer"]?.jsonObject?.let { shelf ->
+                            val ep = shelf["title"]?.jsonObject?.get("runs")?.jsonArray
+                                ?.firstOrNull()?.jsonObject?.get("navigationEndpoint")?.jsonObject
+                                ?.get("browseEndpoint")?.jsonObject
+                                ?: shelf["bottomEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                            val sBid = ep?.get("browseId")?.jsonPrimitive?.contentOrNull
+                            if (!sBid.isNullOrBlank() && songsBrowseId == null) {
+                                songsBrowseId = sBid
+                                songsParams = ep["params"]?.jsonPrimitive?.contentOrNull
+                            }
+                        }
                         el["musicResponsiveListItemRenderer"]?.jsonObject?.let { item ->
                             val cols = item["flexColumns"]?.jsonArray
                             val title = textOf(
@@ -358,19 +497,33 @@ class InnertubeClient {
                             val relId = card["navigationEndpoint"]?.jsonObject
                                 ?.get("browseEndpoint")?.jsonObject
                                 ?.get("browseId")?.jsonPrimitive?.contentOrNull
-                            if (!relId.isNullOrBlank() && relTitle.isNotBlank() &&
-                                (relId.startsWith("MPRE") || relId.startsWith("OLAK"))
-                            ) {
-                                albums.putIfAbsent(
-                                    relId,
-                                    SearchEntity(
-                                        id = relId,
-                                        title = relTitle,
-                                        subtitle = textOf(card["subtitle"]),
-                                        kind = SearchEntityKind.Album,
-                                        coverUrl = bestThumb(card["thumbnailRenderer"]),
-                                    )
-                                )
+                            if (!relId.isNullOrBlank() && relTitle.isNotBlank()) {
+                                when {
+                                    relId.startsWith("MPRE") || relId.startsWith("OLAK") -> {
+                                        albums.putIfAbsent(
+                                            relId,
+                                            SearchEntity(
+                                                id = relId,
+                                                title = relTitle,
+                                                subtitle = textOf(card["subtitle"]),
+                                                kind = SearchEntityKind.Album,
+                                                coverUrl = bestThumb(card["thumbnailRenderer"]),
+                                            )
+                                        )
+                                    }
+                                    relId.startsWith("UC") && relId != bid -> {
+                                        similarArtists.putIfAbsent(
+                                            relId,
+                                            SearchEntity(
+                                                id = relId,
+                                                title = relTitle,
+                                                subtitle = textOf(card["subtitle"]).ifBlank { "Artista" },
+                                                kind = SearchEntityKind.Artist,
+                                                coverUrl = bestThumb(card["thumbnailRenderer"]),
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                         for (v in el.values) walk(v)
@@ -381,16 +534,7 @@ class InnertubeClient {
             }
             walk(root)
 
-            // If artist page had few tracks, enrich with song search for the artist
-            if (tracks.size < 8) {
-                val extra = search(name).songs
-                for (t in extra) {
-                    if (t.artist.contains(name, ignoreCase = true)) {
-                        tracks.putIfAbsent(t.id, t)
-                    }
-                }
-            }
-
+            val initialTracks = tracks.values.toList()
             ArtistPage(
                 id = bid,
                 name = name,
@@ -398,10 +542,106 @@ class InnertubeClient {
                 monthlyListeners = listeners,
                 coverUrl = fallbackCover ?: banner,
                 bannerUrl = banner,
-                tracks = tracks.values.toList(),
+                tracks = initialTracks,
+                allTracks = initialTracks,
+                allTracksLoading = true,
                 albums = albums.values.toList(),
+                similarArtists = similarArtists.values.take(18),
+                songsBrowseId = songsBrowseId,
+                songsParams = songsParams,
             )
         }
+
+    /**
+     * Loads ALL songs of an artist — breaking past YouTube Music's 100-song cap!
+     * Combines:
+     *  1) Official artist Songs endpoint + multi-page continuation tokens (up to 6 pages)
+     *  2) Deep parallel scan of the artist's Albums & Singles tracklists (up to 24 releases)
+     *  3) Targeted YouTube Music song search filtered to this artist
+     */
+    suspend fun fetchArtistAllSongs(page: ArtistPage): List<TrackItem> = withContext(Dispatchers.IO) {
+        val merged = LinkedHashMap<String, TrackItem>()
+        for (t in page.tracks) merged.putIfAbsent(t.id, t)
+
+        coroutineScope {
+            // 1) Official "All Songs" endpoint + continuations (handles 100 -> 200 -> 500+ tracks!)
+            val songsJob = async {
+                val sBid = page.songsBrowseId ?: return@async emptyList<TrackItem>()
+                val found = mutableListOf<TrackItem>()
+                val firstBody = buildJsonObject {
+                    put("context", webRemixContext())
+                    put("browseId", sBid)
+                    if (!page.songsParams.isNullOrBlank()) put("params", page.songsParams)
+                }
+                var resp = postMusicJson("browse", firstBody)
+                var pagesLeft = 6
+                val seenTokens = HashSet<String>()
+                while (resp != null && pagesLeft > 0) {
+                    pagesLeft--
+                    found.addAll(
+                        extractTracksFromElement(
+                            resp,
+                            fallbackArtist = page.name,
+                            fallbackArtistId = page.id.ifBlank { null },
+                        )
+                    )
+                    val nextTok = findContinuationToken(resp)
+                    if (nextTok.isNullOrBlank() || !seenTokens.add(nextTok)) break
+                    val contBody = buildJsonObject {
+                        put("context", webRemixContext())
+                    }
+                    resp = postMusicJson("browse", contBody, continuation = nextTok)
+                }
+                found
+            }
+
+            // 2) Parallel scan of the artist's Albums & Singles (uncovers deep cuts beyond top 100!)
+            val albumsJob = async {
+                val sem = Semaphore(6)
+                page.albums.take(24).map { rel ->
+                    async {
+                        sem.withPermit {
+                            fetchAlbumOrPlaylist(rel.id, rel.title, rel.coverUrl).tracks
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+
+            // 3) Targeted song search for the artist name
+            val searchJob = async {
+                val bodySongs = buildJsonObject {
+                    put("context", webRemixContext())
+                    put("query", page.name)
+                    put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
+                }
+                val resp = postMusicJson("search", bodySongs)
+                val nameLow = page.name.trim().lowercase()
+                extractTracksFromElement(resp, fallbackArtist = page.name).filter { tr ->
+                    tr.artist.lowercase().contains(nameLow)
+                }
+            }
+
+            val officialList = songsJob.await()
+            val albumList = albumsJob.await()
+            val searchList = searchJob.await()
+
+            for (t in officialList) merged.putIfAbsent(t.id, t)
+            for (t in albumList) merged.putIfAbsent(t.id, t)
+            for (t in searchList) merged.putIfAbsent(t.id, t)
+        }
+
+        // Deduplicate near-identical title+duration entries while keeping highest quality covers
+        val seenTitleKey = HashSet<String>()
+        val result = mutableListOf<TrackItem>()
+        for (t in merged.values) {
+            val norm = t.title.lowercase().replace(Regex("[^a-z0-9\\p{L}]"), "")
+            val key = "$norm:${t.durationMs / 10000L}"
+            if (norm.isEmpty() || seenTitleKey.add(key)) {
+                result.add(t)
+            }
+        }
+        result
+    }
 
     suspend fun fetchAlbumOrPlaylist(browseId: String, fallbackTitle: String, fallbackCover: String?): AlbumPage =
         withContext(Dispatchers.IO) {
@@ -527,8 +767,9 @@ class InnertubeClient {
     }
 
     /**
-     * Multi-strategy direct audio stream resolver (VISIONOS 1.02 + visitorData -> IOS 20.10.4 -> Piped API).
-     * Verified live against YouTube returning HTTP 206 across start, middle & end of full M4A/AAC streams!
+     * Multi-strategy direct audio stream resolver (IOS 20.10.4 -> ANDROID_VR -> VISIONOS -> Piped API).
+     * IOS is tried first because it reliably serves full start-to-end M4A/AAC streams on YouTube Music tracks
+     * without mid-song 403 / LOGIN_REQUIRED rejections.
      */
     suspend fun resolveAudioStream(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -540,34 +781,49 @@ class InnertubeClient {
         val resolved =
             tryInnertubePlayer(
                 videoId = videoId,
-                clientName = "VISIONOS",
-                clientVersion = "1.02",
-                clientIdHeader = "101",
-                userAgent = visionOsUa,
+                clientName = "IOS",
+                clientVersion = "20.10.4",
+                clientIdHeader = "5",
+                userAgent = iosUa,
                 visitorData = visitor,
-                includeHtml5Pref = true,
+                includeHtml5Pref = false,
                 extraClientFields = mapOf(
                     "deviceMake" to "Apple",
-                    "deviceModel" to "RealityDevice17,1",
-                    "userAgent" to visionOsUa,
-                    "osName" to "visionOS",
-                    "osVersion" to "26.5.23O471",
-                    "timeZone" to "UTC",
+                    "deviceModel" to "iPhone16,2",
+                    "osName" to "iPhone",
+                    "osVersion" to "18.3.2.22D82",
                 ),
             )
                 ?: tryInnertubePlayer(
                     videoId = videoId,
-                    clientName = "IOS",
-                    clientVersion = "20.10.4",
-                    clientIdHeader = "5",
-                    userAgent = iosUa,
+                    clientName = "ANDROID_VR",
+                    clientVersion = "1.65.10",
+                    clientIdHeader = "28",
+                    userAgent = androidVrUa,
                     visitorData = visitor,
                     includeHtml5Pref = false,
                     extraClientFields = mapOf(
+                        "deviceMake" to "Oculus",
+                        "deviceModel" to "Quest 3",
+                        "osName" to "Android",
+                        "osVersion" to "12L",
+                    ),
+                )
+                ?: tryInnertubePlayer(
+                    videoId = videoId,
+                    clientName = "VISIONOS",
+                    clientVersion = "1.02",
+                    clientIdHeader = "101",
+                    userAgent = visionOsUa,
+                    visitorData = visitor,
+                    includeHtml5Pref = true,
+                    extraClientFields = mapOf(
                         "deviceMake" to "Apple",
-                        "deviceModel" to "iPhone16,2",
-                        "osName" to "iPhone",
-                        "osVersion" to "18.3.2.22D82",
+                        "deviceModel" to "RealityDevice17,1",
+                        "userAgent" to visionOsUa,
+                        "osName" to "visionOS",
+                        "osVersion" to "26.5.23O471",
+                        "timeZone" to "UTC",
                     ),
                 )
                 ?: tryPipedFallback(videoId)

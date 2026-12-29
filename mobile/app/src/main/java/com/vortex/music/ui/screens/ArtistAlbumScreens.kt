@@ -1,6 +1,7 @@
 package com.vortex.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,22 +21,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -57,11 +70,25 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     onTrackMenu: (TrackItem) -> Unit,
     onOpenAlbum: (String, String, String?) -> Unit,
+    onOpenArtist: (String?, String, String?) -> Unit,
     bottomInsetPadding: Dp,
 ) {
     val artist = state.activeArtist ?: return
     val isEn = state.settings.language == AppLanguage.En
     fun tr(es: String, en: String) = if (isEn) en else es
+
+    var showAllPopular by remember(artist.id, artist.name) { mutableStateOf(false) }
+    var filterQuery by remember(artist.id, artist.name) { mutableStateOf("") }
+
+    val fullDiscography = if (artist.allTracks.isNotEmpty()) artist.allTracks else artist.tracks
+    val filteredAll = remember(fullDiscography, filterQuery) {
+        val q = filterQuery.trim()
+        if (q.isEmpty()) fullDiscography
+        else fullDiscography.filter {
+            it.title.contains(q, ignoreCase = true) || it.album.contains(q, ignoreCase = true)
+        }
+    }
+    val popularShown = if (showAllPopular) artist.tracks else artist.tracks.take(5)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -71,7 +98,7 @@ fun ArtistDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(270.dp),
+                    .height(280.dp),
             ) {
                 val heroUrl = artist.bannerUrl ?: artist.coverUrl
                 if (!heroUrl.isNullOrBlank()) {
@@ -89,7 +116,7 @@ fun ArtistDetailScreen(
                             Brush.verticalGradient(
                                 listOf(
                                     Color.Black.copy(alpha = 0.25f),
-                                    palette.deep.copy(alpha = 0.55f),
+                                    palette.deep.copy(alpha = 0.58f),
                                     palette.deep,
                                 )
                             )
@@ -108,7 +135,7 @@ fun ArtistDetailScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Text(
                         text = artist.name,
@@ -118,38 +145,81 @@ fun ArtistDetailScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (artist.monthlyListeners.isNotBlank()) {
-                        Text(artist.monthlyListeners, color = palette.ink2, fontSize = 13.sp)
+                    val subMeta = buildString {
+                        if (artist.monthlyListeners.isNotBlank()) append(artist.monthlyListeners)
+                        if (fullDiscography.isNotEmpty()) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${fullDiscography.size} ${tr("canciones", "songs")}")
+                        }
+                    }
+                    if (subMeta.isNotBlank()) {
+                        Text(subMeta, color = palette.ink2, fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(palette.accent)
-                                .clickable(enabled = artist.tracks.isNotEmpty()) {
-                                    controller.playFromList(artist.tracks, 0)
-                                }
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818), modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.accent)
+                                    .clickable(enabled = fullDiscography.isNotEmpty()) {
+                                        controller.playFromList(fullDiscography, 0)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818), modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(palette.raised.copy(alpha = 0.9f))
-                                .clickable(enabled = artist.tracks.isNotEmpty()) {
-                                    controller.playShuffled(artist.tracks)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Shuffle, null, tint = palette.ink, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clickable(enabled = fullDiscography.isNotEmpty()) {
+                                        controller.playShuffled(fullDiscography)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, tint = palette.ink, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clickable(enabled = fullDiscography.isNotEmpty()) {
+                                        controller.enqueueAll(fullDiscography)
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = palette.ink, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(tr("A la cola", "Queue"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clickable(enabled = fullDiscography.isNotEmpty()) {
+                                        controller.saveTracksAsPlaylist(artist.name, fullDiscography)
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = palette.ink, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(tr("Guardar lista", "Save list"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -164,21 +234,43 @@ fun ArtistDetailScreen(
             }
         }
 
-        if (artist.tracks.isNotEmpty()) {
+        // Popular Songs (only when not filtering)
+        if (filterQuery.isBlank() && artist.tracks.isNotEmpty()) {
             item {
-                Text(
-                    tr("Canciones populares", "Popular songs"),
-                    color = palette.ink,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        tr("Canciones populares", "Popular songs"),
+                        color = palette.ink,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (artist.tracks.size > 5) {
+                        Text(
+                            if (showAllPopular) tr("Ver menos", "Show less") else tr("Ver más", "See more"),
+                            color = palette.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showAllPopular = !showAllPopular }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
-            itemsIndexed(artist.tracks) { idx, tr ->
+            itemsIndexed(popularShown, key = { idx, t -> "pop_${idx}_${t.id}" }) { idx, tr ->
                 TrackRowItem(
                     track = tr,
                     palette = palette,
                     isCurrent = state.currentTrack?.id == tr.id,
+                    isLiked = state.isLiked(tr.id),
+                    onToggleLike = { controller.toggleLike(tr) },
                     onClick = { controller.playFromList(artist.tracks, idx) },
                     onMoreClick = { onTrackMenu(tr) },
                     modifier = Modifier.padding(horizontal = 10.dp),
@@ -186,7 +278,8 @@ fun ArtistDetailScreen(
             }
         }
 
-        if (artist.albums.isNotEmpty()) {
+        // Albums & Singles
+        if (filterQuery.isBlank() && artist.albums.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -200,7 +293,7 @@ fun ArtistDetailScreen(
                     contentPadding = PaddingValues(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(artist.albums) { rel ->
+                    items(artist.albums, key = { it.id }) { rel ->
                         Column(
                             modifier = Modifier
                                 .width(130.dp)
@@ -226,6 +319,127 @@ fun ArtistDetailScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Similar Artists
+        if (filterQuery.isBlank() && artist.similarArtists.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    tr("Artistas similares", "Similar artists"),
+                    color = palette.ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(artist.similarArtists, key = { it.id }) { sim ->
+                        Column(
+                            modifier = Modifier
+                                .width(98.dp)
+                                .clickable { onOpenArtist(sim.id, sim.title, sim.coverUrl) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            CoverArt(url = sim.coverUrl, palette = palette, size = 90.dp, radius = 45.dp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                sim.title,
+                                color = palette.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ALL SONGS section (no 100-song cap! Full discography + filter bar)
+        if (fullDiscography.isNotEmpty() || artist.allTracksLoading) {
+            item {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${tr("Todas las canciones", "All songs")} (${filteredAll.size})",
+                            color = palette.ink,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (artist.allTracksLoading) {
+                            Spacer(Modifier.width(10.dp))
+                            CircularProgressIndicator(
+                                color = palette.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                // Inline filter box inside the artist page
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.raised.copy(alpha = 0.8f))
+                        .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = palette.ink3, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (filterQuery.isEmpty()) {
+                            Text(
+                                tr("Filtrar canciones de ${artist.name}…", "Filter ${artist.name} songs…"),
+                                color = palette.ink3,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = filterQuery,
+                            onValueChange = { filterQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.ink, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (filterQuery.isNotEmpty()) {
+                        IconButton(onClick = { filterQuery = "" }, modifier = Modifier.size(22.dp)) {
+                            Icon(Icons.Rounded.Close, null, tint = palette.ink3, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            itemsIndexed(filteredAll, key = { idx, t -> "all_${idx}_${t.id}" }) { idx, tr ->
+                TrackRowItem(
+                    track = tr,
+                    palette = palette,
+                    isCurrent = state.currentTrack?.id == tr.id,
+                    isLiked = state.isLiked(tr.id),
+                    onToggleLike = { controller.toggleLike(tr) },
+                    onClick = { controller.playFromList(filteredAll, idx) },
+                    onMoreClick = { onTrackMenu(tr) },
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                )
             }
         }
     }
@@ -267,39 +481,60 @@ fun AlbumDetailScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
                 if (album.subtitle.isNotBlank()) {
                     Text(album.subtitle, color = palette.ink3, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(palette.accent)
-                            .clickable(enabled = album.tracks.isNotEmpty()) {
-                                controller.playFromList(album.tracks, 0)
-                            }
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818))
-                        Spacer(Modifier.width(4.dp))
-                        Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(palette.accent)
+                                .clickable(enabled = album.tracks.isNotEmpty()) {
+                                    controller.playFromList(album.tracks, 0)
+                                }
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF0E0818))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr("Reproducir", "Play"), color = Color(0xFF0E0818), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        }
                     }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(palette.raised)
-                            .clickable(enabled = album.tracks.isNotEmpty()) {
-                                controller.playShuffled(album.tracks)
-                            }
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, null, tint = palette.ink)
-                        Spacer(Modifier.width(6.dp))
-                        Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(palette.raised)
+                                .clickable(enabled = album.tracks.isNotEmpty()) {
+                                    controller.playShuffled(album.tracks)
+                                }
+                                .padding(horizontal = 15.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, null, tint = palette.ink, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        }
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(palette.raised)
+                                .clickable(enabled = album.tracks.isNotEmpty()) {
+                                    controller.saveTracksAsPlaylist(album.title, album.tracks)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = palette.ink, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(tr("Guardar", "Save"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -314,11 +549,13 @@ fun AlbumDetailScreen(
             }
         }
 
-        itemsIndexed(album.tracks) { idx, tr ->
+        itemsIndexed(album.tracks, key = { idx, t -> "alb_${idx}_${t.id}" }) { idx, tr ->
             TrackRowItem(
                 track = tr,
                 palette = palette,
                 isCurrent = state.currentTrack?.id == tr.id,
+                isLiked = state.isLiked(tr.id),
+                onToggleLike = { controller.toggleLike(tr) },
                 onClick = { controller.playFromList(album.tracks, idx) },
                 onMoreClick = { onTrackMenu(tr) },
                 modifier = Modifier.padding(horizontal = 10.dp),
