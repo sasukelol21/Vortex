@@ -15,10 +15,11 @@
 
 ## Descarga
 
-Los instaladores están en la sección de [Releases](https://github.com/sasukelol21/Vortex/releases):
+Los instaladores están en la sección de [Releases](https://github.com/sasukelol21/Vortex/releases/latest):
 
-- **Windows (64-bit):** `Vortex-Setup-1.2.0.exe`
-- **Android (8.0+):** `Vortex-Mobile-1.1.0.apk`
+- **Windows (64-bit):** [`Vortex-Setup-1.2.8.exe`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.2.8.exe)
+- **Android (8.0+):** [`Vortex-Mobile-1.2.8.apk`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.2.8.apk)
+- **Pack de Estilos opcional (PC):** [`styles-pack.json`](https://github.com/sasukelol21/Vortex/releases/latest/download/styles-pack.json) *(se instala en 1 clic desde Ajustes → Tema)*
 
 ## Capturas
 
@@ -45,23 +46,23 @@ Los instaladores están en la sección de [Releases](https://github.com/sasukelo
 ### Escritorio (`desktop/`)
 Hecho 100 % en Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) con núcleo nativo integrado en un solo proceso, consumo mínimo (~45–65 MB de RAM), sin Electron ni procesos externos.
 
-- Búsqueda y reproducción directa desde YouTube Music, SoundCloud y carpetas locales.
+- Búsqueda y reproducción directa desde YouTube Music, SoundCloud y carpetas locales, además de páginas de artista con discografía completa.
 - Perfiles independientes al abrir la app (cada perfil tiene su propia base de datos SQLite con playlists, Me gusta, historial, estadísticas, tema, diseño de inicio y ecualizador).
-- Ecualizador de 10 bandas en tiempo real, velocidad, tono, reverb, sonido espacial (4D/8D/16D), temporizador y momentos.
-- Letras sincronizadas (LRCLIB y archivos `.lrc` locales).
-- Importación de playlists desde Spotify, YouTube, SoundCloud y archivos `.m3u8` / `.csv` / `.json`.
-- Integración nativa con Windows SMTC (compatible con Wallpaper Engine, controles multimedia y pantalla de bloqueo) y modo Notch / Dynamic Island.
-- Varios temas en modo oscuro y claro (incluidos 9 tonos morados), cambio de idioma Español/Inglés en vivo, 4 diseños de inicio, actualizaciones integradas en 1 clic y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
+- Ecualizador de 10 bandas en tiempo real con espectro en vivo y limitador suave, velocidad, tono, reverb, sonido espacial (4D/8D/16D), temporizador y momentos.
+- Letras sincronizadas a pantalla completa (LRCLIB y archivos `.lrc` locales), aurora reactiva a los graves, calidad HD de portadas seleccionable y descarga permanente de playlists sin conexión.
+- Importación rápida de playlists desde Spotify (hasta 2.000 canciones), YouTube, SoundCloud y archivos `.m3u8` / `.csv` / `.json`.
+- Integración nativa con Windows SMTC (compatible con Wallpaper Engine, controles multimedia y pantalla de bloqueo), cola flotante y modo Notch / Dynamic Island.
+- 27 paletas de color (claro y oscuro), cambio de idioma Español/Inglés en vivo, Pack de Estilos descargable opcional (*Liquid Glass*, *Glow*, modos *Aura* y *Arcade*), actualizaciones en 1 clic con avisos nativos de Windows y selector de motor gráfico (OpenGL, Ultra-ligero CPU, Vulkan, DX12).
 
 ### Android (`mobile/`)
 Escrito desde cero en Kotlin, Jetpack Compose y AndroidX Media3 (`ExoPlayer`).
 
-- Reproducción en segundo plano con controles en pantalla de bloqueo, notificación y auriculares Bluetooth (al cerrar la app desde recientes se detiene el audio).
-- Perfiles independientes al iniciar con foto de cantante (playlists, Me gusta, historial, estadísticas y tema por perfil).
-- Búsqueda y reproducción en YouTube Music, SoundCloud y música local del teléfono (`MediaStore`).
-- Importación de playlists, álbumes y canciones desde Spotify (también desde *Compartir → Vortex* en la app de Spotify) y YouTube.
+- Reproducción continua sin cortes en segundo plano con controles en pantalla de bloqueo, notificación y Bluetooth (pre-encola la siguiente pista de forma nativa para avanzar con la pantalla apagada; al cerrar la app desde recientes se detiene el audio).
+- Perfiles independientes al iniciar con foto de cantante (playlists, Me gusta, historial, estadísticas y 20 paletas de tema por perfil).
+- Búsqueda rápida en YouTube Music, SoundCloud y música local del teléfono (`MediaStore`), más páginas de artista con toda su discografía (>100 canciones), filtro interno y artistas similares.
+- Importación rápida de playlists de Spotify hasta 2.000 pistas (también desde *Compartir → Vortex* en la app de Spotify) y playlists de YouTube.
 - Letras sincronizadas con salto al tocar cada verso, ecualizador nativo de 5 bandas, control de velocidad/tono y temporizador.
-- Enlaces compartidos `vortex://share` compatibles con la versión de PC y actualizador integrado.
+- Enlaces compartidos `vortex://share` compatibles con la versión de PC, actualizador integrado y notificaciones push instantáneas de nuevas versiones.
 
 ## Estructura del repositorio
 
