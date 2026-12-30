@@ -243,6 +243,19 @@ pub fn format_track_share_message(tr: &TrackItem) -> String {
     lines.join("\n")
 }
 
+/// Upper bound for a decompressed share payload, to reject "zip bombs".
+const MAX_SHARE_PAYLOAD: u64 = 2 * 1024 * 1024;
+
+fn inflate_limited(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(data)
+        .take(MAX_SHARE_PAYLOAD + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= MAX_SHARE_PAYLOAD).then_some(out)
+}
+
 /// Extract & decode BOTH `vortex://share?id=...` and `nuvo://share?id=...` links!
 pub fn decode_share_link(input: &str) -> Option<(String, Vec<TrackItem>)> {
     let idx = input
@@ -266,11 +279,14 @@ pub fn decode_share_link(input: &str) -> Option<(String, Vec<TrackItem>)> {
     if version == 0 || version > SHARE_VERSION || (flags & !FLAG_DEFLATE) != 0 {
         return None;
     }
-    // Uncompressed payload (`0x10`) decoded directly; deflated payloads handled when flag=0
-    if (flags & FLAG_DEFLATE) != 0 {
-        return None;
-    }
-    let body = &bytes[1..];
+    // Raw DEFLATE payloads, same framing as the Android decoder.
+    let inflated;
+    let body: &[u8] = if (flags & FLAG_DEFLATE) != 0 {
+        inflated = inflate_limited(&bytes[1..])?;
+        &inflated
+    } else {
+        &bytes[1..]
+    };
     let mut pos = 0usize;
     let title = read_text(body, &mut pos, 200)?;
     let count = read_varint(body, &mut pos)? as usize;
@@ -351,5 +367,24 @@ mod tests {
             reencoded,
             "vortex://share?id=EAABDqbY6OYEM1VzZXIgMTcwOTE4MzU2CUFkbyAvIFV0YSAtIE5ldyBHZW5lc2lzIHBpdGNoIGNoYW5nZeQB"
         );
+    }
+
+    #[test]
+    fn decodes_compressed_links_and_rejects_oversized_ones() {
+        use std::io::Write;
+        let deflate = |data: &[u8]| {
+            let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+            e.write_all(data).unwrap();
+            e.finish().unwrap()
+        };
+        let plain = "EAABDqbY6OYEM1VzZXIgMTcwOTE4MzU2CUFkbyAvIFV0YSAtIE5ldyBHZW5lc2lzIHBpdGNoIGNoYW5nZeQB";
+        let bytes = from_base64url(plain).unwrap();
+        let mut packed = vec![bytes[0] | FLAG_DEFLATE];
+        packed.extend(deflate(&bytes[1..]));
+        let link = format!("{SHARE_PREFIX}{}", to_base64url(&packed));
+        let (_, tracks) = decode_share_link(&link).expect("compressed link");
+        assert_eq!(tracks[0].title, "Ado / Uta - New Genesis pitch change");
+
+        assert!(inflate_limited(&deflate(&vec![0u8; 3 * 1024 * 1024])).is_none());
     }
 }

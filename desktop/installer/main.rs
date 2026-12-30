@@ -37,8 +37,18 @@ fn install_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local).join("Vortex"))
 }
 
+/// Absolute path of a Windows tool, so a same-named file beside our .exe is never run.
+fn system32(tool: &str) -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::path::Path::new(&root).join("System32").join(tool)
+}
+
 fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
-    let out = Command::new(program)
+    let path = match program {
+        "powershell.exe" => system32("WindowsPowerShell\\v1.0\\powershell.exe"),
+        other => system32(other),
+    };
+    let out = Command::new(path)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -52,7 +62,7 @@ fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
 }
 
 fn stop_existing() {
-    let _ = Command::new("taskkill")
+    let _ = Command::new(system32("taskkill.exe"))
         .args(["/F", "/IM", "vortex.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
@@ -161,7 +171,7 @@ $sc3.Save()
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex'
 New-Item -Path $reg -Force | Out-Null
 Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Vortex'
-Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.2.8'
+Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '1.2.9'
 Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'sasukelol21'
 Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value $ico
 Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value $dest
@@ -191,7 +201,7 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
     let dest = install_dir()?;
     if !silent {
         let prompt = format!(
-            "¿Deseas instalar Vortex 1.2.8 en tu equipo?\n\n\
+            "¿Deseas instalar Vortex 1.2.9 en tu equipo?\n\n\
              Carpeta: {}\n\n\
              • Reproductor 100 % Rust nativo con núcleo integrado (~65 MB RAM)\n\
              • Crea accesos directos en el Escritorio y Menú Inicio\n\
@@ -200,7 +210,7 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
             dest.display()
         );
         if msg_box(
-            "Instalador de Vortex 1.2.8",
+            "Instalador de Vortex 1.2.9",
             &prompt,
             MB_YESNO | MB_ICONINFORMATION,
         ) != IDYES
@@ -227,11 +237,11 @@ fn main() {
                     .spawn();
             } else if !silent {
                 let done = format!(
-                    "¡Vortex 1.2.8 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
+                    "¡Vortex 1.2.9 se ha instalado correctamente en:\n{}\n\n¿Quieres abrir Vortex ahora mismo?",
                     dest.display()
                 );
                 if msg_box(
-                    "Vortex 1.2.8 instalado",
+                    "Vortex 1.2.9 instalado",
                     &done,
                     MB_YESNO | MB_ICONINFORMATION,
                 ) == IDYES

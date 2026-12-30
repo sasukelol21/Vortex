@@ -160,6 +160,8 @@ pub struct LyricLine {
 pub struct UpdateInfo {
     pub version: String,
     pub download_url: String,
+    /// SHA-256 (hex) published by GitHub for the installer asset.
+    pub sha256: String,
     pub notes: String,
 }
 
@@ -290,6 +292,24 @@ pub struct AlbumPageData {
     pub tracks: Vec<TrackItem>,
 }
 
+/// The shared client times out after 45 s, too short for installers on slow links.
+const LARGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn sha256_matches(bytes: &[u8], expected_hex: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let actual: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    actual.eq_ignore_ascii_case(expected_hex.trim())
+}
+
+/// Parse a `sha256sum` style listing: `<hash>  <file name>`.
+fn find_checksum<'a>(listing: &'a str, file: &str) -> Option<&'a str> {
+    listing.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        (parts.next()?.trim_start_matches('*') == file && hash.len() == 64).then_some(hash)
+    })
+}
+
 static SHARED_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn shared_http_client() -> reqwest::Client {
@@ -367,6 +387,7 @@ impl CoreClient {
         let assets = v.get("assets").and_then(|x| x.as_array());
         let mut download_url = String::new();
         let mut exe_name = String::new();
+        let mut sha256 = String::new();
         if let Some(arr) = assets {
             for a in arr {
                 let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
@@ -374,6 +395,12 @@ impl CoreClient {
                 if name.to_ascii_lowercase().ends_with(".exe") && !dl.is_empty() {
                     download_url = dl.to_string();
                     exe_name = name.to_string();
+                    sha256 = a
+                        .get("digest")
+                        .and_then(|x| x.as_str())
+                        .and_then(|d| d.strip_prefix("sha256:"))
+                        .unwrap_or("")
+                        .to_string();
                     if name.to_ascii_lowercase().contains("setup") {
                         break;
                     }
@@ -410,14 +437,22 @@ impl CoreClient {
         Ok(Some(UpdateInfo {
             version: effective_ver,
             download_url,
+            sha256,
             notes,
         }))
     }
 
-    pub async fn download_and_run_update(&self, download_url: &str) -> Result<(), String> {
+    pub async fn download_and_run_update(&self, download_url: &str, sha256: &str) -> Result<(), String> {
+        if !download_url.starts_with("https://github.com/") {
+            return Err("La dirección de la actualización no es de GitHub.".into());
+        }
+        if sha256.is_empty() {
+            return Err("La publicación no incluye huella SHA-256; descarga el instalador a mano.".into());
+        }
         let resp = self
             .http
             .get(download_url)
+            .timeout(LARGE_DOWNLOAD_TIMEOUT)
             .header("User-Agent", format!("Vortex/{}", env!("CARGO_PKG_VERSION")))
             .send()
             .await
@@ -431,6 +466,9 @@ impl CoreClient {
             .map_err(|e| format!("Error leyendo el instalador: {e}"))?;
         if bytes.len() < 1_000_000 || &bytes[..2] != b"MZ" {
             return Err("El archivo descargado no es un instalador válido de Windows.".into());
+        }
+        if !sha256_matches(&bytes, sha256) {
+            return Err("La huella SHA-256 del instalador no coincide; actualización cancelada.".into());
         }
         let tmp_exe = std::env::temp_dir().join("Vortex-Update-Setup.exe");
         tokio::fs::write(&tmp_exe, &bytes)
@@ -453,6 +491,7 @@ impl CoreClient {
             let resp = self
                 .http
                 .get(url)
+                .timeout(LARGE_DOWNLOAD_TIMEOUT)
                 .send()
                 .await
                 .map_err(|e| format!("Error descargando yt-dlp: {e}"))?;
@@ -465,6 +504,22 @@ impl CoreClient {
                 .map_err(|e| format!("Error leyendo descarga de yt-dlp: {e}"))?;
             if bytes.len() < 100_000 {
                 return Err("Descarga de yt-dlp incompleta.".into());
+            }
+            let sums_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+            let sums = self
+                .http
+                .get(sums_url)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| format!("No se pudo verificar yt-dlp: {e}"))?
+                .text()
+                .await
+                .map_err(|e| format!("No se pudo verificar yt-dlp: {e}"))?;
+            let expected = find_checksum(&sums, "yt-dlp.exe")
+                .ok_or_else(|| "No se encontró la huella de yt-dlp.exe.".to_string())?;
+            if !sha256_matches(&bytes, expected) {
+                return Err("La huella SHA-256 de yt-dlp no coincide; no se ha instalado.".into());
             }
             let _ = std::fs::create_dir_all(&self.conn.tools_dir);
             let target = self.conn.tools_dir.join("yt-dlp.exe");
@@ -2246,7 +2301,7 @@ impl CoreClient {
             }
             if let Some(yt_dlp) = self.conn.find_tool("yt-dlp.exe") {
                 let mut cmd = Command::new(&yt_dlp);
-                cmd.args(["--flat-playlist", "--dump-json", "--no-warnings", "--skip-download", trimmed])
+                cmd.args(["--ignore-config", "--flat-playlist", "--dump-json", "--no-warnings", "--skip-download", "--", trimmed])
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null());
                 #[cfg(windows)]
@@ -2451,7 +2506,7 @@ impl CoreClient {
             match self
                 .http
                 .get(url)
-                .header("User-Agent", "Vortex/1.2.8")
+                .header("User-Agent", "Vortex/1.2.9")
                 .send()
                 .await
             {
@@ -4678,5 +4733,27 @@ fn nuvo_matches_well(track: &TrackItem, tokens: &[String]) -> bool {
         hits == tokens.len()
     } else {
         hits >= ((tokens.len() * 3 + 3) / 4)
+    }
+}
+
+#[cfg(test)]
+mod download_check_tests {
+    use super::*;
+
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn accepts_only_the_matching_hash() {
+        assert!(sha256_matches(b"abc", ABC));
+        assert!(sha256_matches(b"abc", &ABC.to_uppercase()));
+        assert!(!sha256_matches(b"abd", ABC));
+        assert!(!sha256_matches(b"abc", ""));
+    }
+
+    #[test]
+    fn reads_the_exact_file_from_a_checksum_list() {
+        let list = format!("{}  yt-dlp.exe.sig\n{ABC}  yt-dlp.exe\n", "0".repeat(64));
+        assert_eq!(find_checksum(&list, "yt-dlp.exe"), Some(ABC));
+        assert_eq!(find_checksum(&list, "missing.exe"), None);
     }
 }

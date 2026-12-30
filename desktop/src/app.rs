@@ -4059,7 +4059,7 @@ impl VortexApp {
             Message::OpenExternalUrl(url) => {
                 #[cfg(windows)]
                 {
-                    let _ = std::process::Command::new("cmd")
+                    let _ = std::process::Command::new(system32("cmd.exe"))
                         .args(["/C", "start", "", &url])
                         .spawn();
                 }
@@ -4613,7 +4613,7 @@ impl VortexApp {
                 Task::perform(
                     async move {
                         let api = CoreClient::new(c);
-                        api.download_and_run_update(&upd.download_url).await
+                        api.download_and_run_update(&upd.download_url, &upd.sha256).await
                     },
                     Message::UpdateInstallFinished,
                 )
@@ -5935,6 +5935,13 @@ fn apply_windows_rounded_corners() {
 #[cfg(not(windows))]
 fn apply_windows_rounded_corners() {}
 
+#[cfg(windows)]
+/// Absolute path of a Windows tool, so a same-named file beside our .exe is never run.
+fn system32(tool: &str) -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::path::Path::new(&root).join("System32").join(tool)
+}
+
 /// Show a single native Windows 10/11 system notification when a new Vortex release is found.
 #[cfg(windows)]
 fn send_windows_update_notification(version: &str, lang: Language) {
@@ -5981,7 +5988,7 @@ fn send_windows_update_notification(version: &str, lang: Language) {
   $n.Dispose()
 }}"#
         );
-        let _ = std::process::Command::new("powershell.exe")
+        let _ = std::process::Command::new(system32("WindowsPowerShell\\v1.0\\powershell.exe"))
             .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
             .creation_flags(CREATE_NO_WINDOW)
             .status();

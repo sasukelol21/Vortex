@@ -485,7 +485,11 @@ impl AppConfig {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(path, text);
+            // Write then rename, so a crash mid-write can't leave a truncated file.
+            let tmp = path.with_extension("tmp");
+            if fs::write(&tmp, text).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+            }
         }
     }
 }

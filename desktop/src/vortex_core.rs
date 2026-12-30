@@ -38,6 +38,30 @@ pub fn fnv1a_64(s: &str) -> u64 {
     h
 }
 
+const AUDIO_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Delete the oldest files until the directories together fit in `limit` bytes.
+fn prune_cache(dirs: &[PathBuf], limit: u64) {
+    let mut files = Vec::new();
+    for entry in dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() {
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            files.push((modified, meta.len(), entry.path()));
+        }
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= limit {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
 fn sanitize_profile_id(pid: &str) -> String {
     let cleaned: String = pid
         .chars()
@@ -103,6 +127,10 @@ impl VortexCore {
             db_state: Mutex::new(None),
             sc_client_id: RwLock::new(None),
         };
+
+        // Keep the streaming cache bounded (offline downloads live elsewhere).
+        let cache_dirs = [core.yt_cache_dir.clone(), core.sc_cache_dir.clone()];
+        std::thread::spawn(move || prune_cache(&cache_dirs, AUDIO_CACHE_LIMIT));
 
         // Ensure DB opens cleanly right away
         core.with_db(|_| Ok(()))?;
@@ -1554,4 +1582,23 @@ pub fn make_basic_snapshot(id: &str, title: &str, artist: &str, duration_ms: u64
         "artists": [{ "id": "", "name": artist }],
         "durationMs": duration_ms,
     })
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn prunes_oldest_files_first() {
+        let dir = std::env::temp_dir().join(format!("vortex_prune_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["old", "mid", "new"] {
+            std::fs::write(dir.join(name), [0u8; 100]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        prune_cache(&[dir.clone()], 200);
+        assert!(!dir.join("old").exists());
+        assert!(dir.join("mid").exists() && dir.join("new").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
