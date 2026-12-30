@@ -25,23 +25,65 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class UpdateRelease(
     val version: String,
     val downloadUrl: String,
     val notes: String,
+    val sha256: String = "",
 )
 
 class AppUpdater {
     companion object {
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/sasukelol21/Vortex/releases/latest"
+        private const val OFFICIAL_DOWNLOAD_PREFIX =
+            "https://github.com/sasukelol21/Vortex/releases/download/"
+        private const val MAX_APK_BYTES = 200L * 1024L * 1024L
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         const val EXTRA_OPEN_UPDATES = "vortex_open_updates"
         private const val CHANNEL_UPDATES = "vortex_updates"
         private const val NOTIF_UPDATE_ID = 4201
         private const val PREFS_UPDATES = "vortex_updates_prefs"
         private const val KEY_LAST_NOTIFIED = "last_notified_version"
+
+        fun isTrustedDownloadUrl(url: String): Boolean {
+            val clean = url.trim()
+            return clean.startsWith(OFFICIAL_DOWNLOAD_PREFIX) &&
+                !clean.contains("..") &&
+                clean.none { it.isWhitespace() }
+        }
+
+        fun normalizeSha256(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val hex = raw.trim().removePrefix("sha256:").removePrefix("SHA256:").trim().lowercase()
+            return if (SHA256_REGEX.matches(hex)) hex else null
+        }
+
+        private fun hexToBytes(hex: String): ByteArray {
+            val out = ByteArray(hex.length / 2)
+            for (i in out.indices) {
+                val hi = Character.digit(hex[i * 2], 16)
+                val lo = Character.digit(hex[i * 2 + 1], 16)
+                out[i] = ((hi shl 4) or lo).toByte()
+            }
+            return out
+        }
+
+        fun cleanupUpdateCache(context: Context) {
+            try {
+                val updatesDir = File(context.cacheDir, "updates")
+                if (!updatesDir.exists()) return
+                updatesDir.listFiles()?.forEach { f ->
+                    if (f.isFile && (f.name.endsWith(".apk") || f.name.endsWith(".part"))) {
+                        f.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
 
         fun parseSemver(raw: String): Triple<Int, Int, Int> {
             val clean = raw.trim().removePrefix("v").removePrefix("V")
@@ -64,7 +106,14 @@ class AppUpdater {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val downloadHttp = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.MINUTES)
         .followRedirects(true)
         .build()
 
@@ -92,15 +141,17 @@ class AppUpdater {
                 val assets = root["assets"]?.jsonArray
                 var apkUrl: String? = null
                 var apkVersion: String? = null
+                var apkSha256: String? = null
                 val verRegex = Regex("""(\d+\.\d+\.\d+)""")
                 if (assets != null) {
                     for (el in assets) {
                         val obj = el.jsonObject
                         val name = obj["name"]?.jsonPrimitive?.content.orEmpty()
                         val url = obj["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
-                        if (name.lowercase().endsWith(".apk") && url.startsWith("https://")) {
+                        if (name.lowercase().endsWith(".apk") && isTrustedDownloadUrl(url)) {
                             apkUrl = url
                             apkVersion = verRegex.find(name)?.groupValues?.getOrNull(1)
+                            apkSha256 = normalizeSha256(obj["digest"]?.jsonPrimitive?.content)
                             break
                         }
                     }
@@ -118,7 +169,14 @@ class AppUpdater {
                     .filter { it.isNotEmpty() }
                     .take(4)
                     .joinToString("\n")
-                Result.success(UpdateRelease(version = effectiveVersion, downloadUrl = apkUrl, notes = notes))
+                Result.success(
+                    UpdateRelease(
+                        version = effectiveVersion,
+                        downloadUrl = apkUrl,
+                        notes = notes,
+                        sha256 = apkSha256.orEmpty(),
+                    )
+                )
             }
         } catch (t: Throwable) {
             Result.failure(t)
@@ -194,35 +252,68 @@ class AppUpdater {
     suspend fun downloadAndInstallApk(
         context: Context,
         downloadUrl: String,
+        expectedSha256: String,
         currentVersion: String,
         onProgress: (Int) -> Unit,
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        var partFile: File? = null
         try {
+            if (!isTrustedDownloadUrl(downloadUrl)) {
+                return@withContext Result.failure(
+                    SecurityException(
+                        VortexI18n.t(
+                            "URL de actualización no autorizada",
+                            "Untrusted update URL",
+                        )
+                    )
+                )
+            }
+            val normalizedExpected = normalizeSha256(expectedSha256)
+                ?: return@withContext Result.failure(
+                    SecurityException(
+                        VortexI18n.t(
+                            "Falta la huella SHA-256 oficial de la actualización",
+                            "Missing official SHA-256 digest for update",
+                        )
+                    )
+                )
+
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("User-Agent", "Vortex-Mobile/$currentVersion")
                 .get()
                 .build()
-            http.newCall(req).execute().use { resp ->
+            downloadHttp.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
                 }
                 val body = resp.body ?: return@withContext Result.failure(IllegalStateException("Empty body"))
                 val totalBytes = body.contentLength()
+                if (totalBytes > MAX_APK_BYTES) {
+                    return@withContext Result.failure(IllegalStateException("APK exceeds maximum allowed size"))
+                }
                 val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val apkFile = File(updatesDir, "vortex-update.apk")
+                val tmpFile = File(updatesDir, "vortex-update.apk.part")
+                partFile = tmpFile
+                if (tmpFile.exists()) tmpFile.delete()
                 if (apkFile.exists()) apkFile.delete()
 
+                val digest = MessageDigest.getInstance("SHA-256")
                 var copied = 0L
                 var lastPct = -1
                 body.byteStream().use { input ->
-                    FileOutputStream(apkFile).use { output ->
+                    FileOutputStream(tmpFile).use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
                             val read = input.read(buf)
                             if (read <= 0) break
-                            output.write(buf, 0, read)
                             copied += read
+                            if (copied > MAX_APK_BYTES) {
+                                return@withContext Result.failure(IllegalStateException("APK exceeds maximum allowed size"))
+                            }
+                            digest.update(buf, 0, read)
+                            output.write(buf, 0, read)
                             if (totalBytes > 0L) {
                                 val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
                                 if (pct != lastPct) {
@@ -235,16 +326,37 @@ class AppUpdater {
                 }
 
                 // Sanity check: APK must be a valid ZIP archive > 1 MB
-                if (apkFile.length() < 1_000_000L) {
-                    apkFile.delete()
+                if (tmpFile.length() < 1_000_000L) {
+                    tmpFile.delete()
                     return@withContext Result.failure(IllegalStateException("Invalid APK size"))
                 }
                 val header = ByteArray(2)
-                apkFile.inputStream().use { it.read(header) }
+                tmpFile.inputStream().use { it.read(header) }
                 if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
-                    apkFile.delete()
+                    tmpFile.delete()
                     return@withContext Result.failure(IllegalStateException("Invalid APK file"))
                 }
+
+                // Mandatory cryptographic integrity verification against GitHub Release SHA-256 digest
+                val actualBytes = digest.digest()
+                val expectedBytes = hexToBytes(normalizedExpected)
+                if (!MessageDigest.isEqual(actualBytes, expectedBytes)) {
+                    tmpFile.delete()
+                    return@withContext Result.failure(
+                        SecurityException(
+                            VortexI18n.t(
+                                "La verificación SHA-256 falló: descarga cancelada por seguridad",
+                                "SHA-256 verification failed: download aborted for safety",
+                            )
+                        )
+                    )
+                }
+
+                if (!tmpFile.renameTo(apkFile)) {
+                    tmpFile.copyTo(apkFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                partFile = null
                 onProgress(100)
 
                 val uri = FileProvider.getUriForFile(
@@ -263,6 +375,10 @@ class AppUpdater {
                 Result.success(Unit)
             }
         } catch (t: Throwable) {
+            try {
+                partFile?.delete()
+            } catch (_: Throwable) {
+            }
             Result.failure(t)
         }
     }

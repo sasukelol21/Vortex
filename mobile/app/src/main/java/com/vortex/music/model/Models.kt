@@ -351,14 +351,19 @@ object ShareLinkCodec {
         return "${track.artist} - ${track.title}\nAbrir en Vortex: vortex://share?id=$token"
     }
 
+    private const val MAX_SHARE_RAW_CHARS = 65_536
+    private const val MAX_SHARE_PAYLOAD_BYTES = 2 * 1024 * 1024 // 2 MB anti zip-bomb limit
+    private val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+
     fun decodeShareLink(raw: String): List<TrackItem>? {
+        if (raw.length > MAX_SHARE_RAW_CHARS) return null
         val idx = raw.indexOf("vortex://share?id=").takeIf { it >= 0 }
             ?: raw.indexOf("nuvo://share?id=").takeIf { it >= 0 }
             ?: return null
         val start = raw.indexOf("id=", idx) + 3
         if (start < 3 || start >= raw.length) return null
         val token = raw.substring(start).takeWhile { b64Val(it) != null }
-        if (token.isEmpty()) return null
+        if (token.isEmpty() || token.length > MAX_SHARE_RAW_CHARS) return null
         val bytes = fromBase64Url(token) ?: return null
         if (bytes.isEmpty()) return null
 
@@ -368,22 +373,30 @@ object ShareLinkCodec {
         val deflated = (header and 1) != 0
 
         val payload = if (deflated) {
+            val inflater = Inflater(true)
             try {
-                val inflater = Inflater(true)
                 inflater.setInput(bytes, 1, bytes.size - 1)
                 val bos = ByteArrayOutputStream()
-                val tmp = ByteArray(1024)
+                val tmp = ByteArray(4096)
+                var totalOut = 0
                 while (!inflater.finished()) {
                     val n = inflater.inflate(tmp)
-                    if (n == 0) break
+                    if (n == 0) {
+                        if (inflater.needsInput() || inflater.needsDictionary()) break
+                        break
+                    }
+                    totalOut += n
+                    if (totalOut > MAX_SHARE_PAYLOAD_BYTES) return null
                     bos.write(tmp, 0, n)
                 }
-                inflater.end()
                 bos.toByteArray()
             } catch (_: Throwable) {
                 return null
+            } finally {
+                inflater.end()
             }
         } else {
+            if (bytes.size - 1 > MAX_SHARE_PAYLOAD_BYTES) return null
             bytes.copyOfRange(1, bytes.size)
         }
 
@@ -402,7 +415,10 @@ object ShareLinkCodec {
             when (kind) {
                 1 -> {
                     if (pos[0] + 8 > payload.size) return tracks
-                    ytId = unpackYouTubeId(payload, pos[0])
+                    val candidate = unpackYouTubeId(payload, pos[0])
+                    if (candidate != null && YT_ID_REGEX.matches(candidate)) {
+                        ytId = candidate
+                    }
                     pos[0] += 8
                 }
                 2 -> {
@@ -415,15 +431,15 @@ object ShareLinkCodec {
             var title = "Canción compartida"
             if (hasNames) {
                 val len = readVarInt(payload, pos) ?: break
-                if (pos[0] + len > payload.size) break
+                if (len < 0 || len > 1024 || pos[0] + len > payload.size) break
                 val text = String(payload, pos[0], len, Charsets.UTF_8)
                 pos[0] += len
                 val parts = text.split('\t', limit = 2)
                 if (parts.size == 2) {
-                    artist = parts[0].ifBlank { "Artista" }
-                    title = parts[1].ifBlank { "Sin título" }
+                    artist = parts[0].trim().take(200).ifBlank { "Artista" }
+                    title = parts[1].trim().take(200).ifBlank { "Sin título" }
                 } else if (text.isNotBlank()) {
-                    title = text
+                    title = text.trim().take(200)
                 }
             }
             val durSec = if (hasDur) (readVarInt(payload, pos) ?: 0) else 0

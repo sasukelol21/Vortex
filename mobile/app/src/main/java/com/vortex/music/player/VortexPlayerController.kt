@@ -183,6 +183,7 @@ class VortexPlayerController(private val appContext: Context) {
             refreshLocalMusic()
             loadDiscoverIfNeeded()
             startTicker()
+            AppUpdater.cleanupUpdateCache(appContext)
             checkForUpdates(silent = true)
         }
     }
@@ -1001,7 +1002,7 @@ class VortexPlayerController(private val appContext: Context) {
             handleDeepLink(trimmed)
             return
         }
-        if (trimmed.contains("soundcloud.com", ignoreCase = true)) {
+        if (sc.isSoundCloudUrl(trimmed)) {
             _state.update { it.copy(searchQuery = "") }
             scope.launch {
                 val resolved = sc.resolveUrl(trimmed)
@@ -1224,6 +1225,7 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     fun handleDeepLink(rawUrl: String): Boolean {
+        if (rawUrl.length > 65_536) return false
         val decoded = ShareLinkCodec.decodeShareLink(rawUrl)
         if (!decoded.isNullOrEmpty()) {
             showToast(VortexI18n.t("Enlace compartido abierto (${decoded.size} pista${if (decoded.size == 1) "" else "s"})", "Shared link opened (${decoded.size} track${if (decoded.size == 1) "" else "s"})"))
@@ -1403,6 +1405,7 @@ class VortexPlayerController(private val appContext: Context) {
             val res = updater.downloadAndInstallApk(
                 context = appContext,
                 downloadUrl = rel.downloadUrl,
+                expectedSha256 = rel.sha256,
                 currentVersion = BuildConfig.VERSION_NAME,
                 onProgress = { pct ->
                     _state.update { it.copy(updateProgressPct = pct) }
@@ -1431,6 +1434,10 @@ class VortexPlayerController(private val appContext: Context) {
                 showToast(VortexI18n.t("No se pudo descargar la actualización", "Could not download update"))
             }
         }
+    }
+
+    fun flushState() {
+        persistAsync()
     }
 
     fun release() {

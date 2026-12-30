@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -62,15 +63,23 @@ class SpotifyImporter(private val innertube: InnertubeClient) {
         .followRedirects(true)
         .build()
 
+    private val spotifyShortHosts = setOf("spotify.link", "spoti.fi")
+    private val spotifyHosts = setOf("open.spotify.com", "play.spotify.com") + spotifyShortHosts
+    private val youtubeHosts = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
+
+    private fun isAllowedHost(url: String, hosts: Set<String>): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "https" && parsed.host.lowercase() in hosts
+    }
+
     fun looksLikeImportableUrl(raw: String): Boolean {
         val url = extractFirstUrl(raw) ?: return false
-        val lower = url.lowercase()
-        return lower.contains("open.spotify.com/") ||
-            lower.contains("play.spotify.com/") ||
-            lower.contains("spotify.link/") ||
-            lower.contains("spoti.fi/") ||
-            ((lower.contains("youtube.com/playlist") || lower.contains("music.youtube.com/playlist")) &&
-                lower.contains("list="))
+        if (isAllowedHost(url, spotifyHosts)) return true
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "https" &&
+            parsed.host.lowercase() in youtubeHosts &&
+            parsed.encodedPath.contains("/playlist") &&
+            !parsed.queryParameter("list").isNullOrBlank()
     }
 
     suspend fun importUrl(
@@ -80,8 +89,8 @@ class SpotifyImporter(private val innertube: InnertubeClient) {
         val initialUrl = extractFirstUrl(rawInput)
             ?: return@withContext Result.failure(IllegalArgumentException("Pega un enlace válido de Spotify o YouTube"))
 
-        // Resolve short links (spotify.link / spoti.fi)
-        val resolvedUrl = if (initialUrl.contains("spotify.link", true) || initialUrl.contains("spoti.fi", true)) {
+        // Resolve short links ONLY for official Spotify shortener hosts over HTTPS
+        val resolvedUrl = if (isAllowedHost(initialUrl, spotifyShortHosts)) {
             resolveRedirect(initialUrl) ?: initialUrl
         } else {
             initialUrl
@@ -434,9 +443,9 @@ class SpotifyImporter(private val innertube: InnertubeClient) {
     }
 
     private fun extractYtPlaylistId(url: String): String? {
-        if (!url.contains("youtube.com", true)) return null
-        val m = Regex("[?&]list=([A-Za-z0-9_-]{10,})").find(url) ?: return null
-        return m.groupValues[1]
+        if (!isAllowedHost(url, youtubeHosts)) return null
+        val listId = url.toHttpUrlOrNull()?.queryParameter("list") ?: return null
+        return if (Regex("^[A-Za-z0-9_-]{10,}$").matches(listId)) listId else null
     }
 
     private fun extractFirstUrl(text: String): String? {

@@ -32,16 +32,17 @@ class VortexMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val remoteVer = message.data["version"]?.trim()?.removePrefix("v")?.removePrefix("V")
-        if (remoteVer.isNullOrBlank()) return
+        if (remoteVer.isNullOrBlank() || !Regex("""^\d+\.\d+\.\d+$""").matches(remoteVer)) return
         if (!AppUpdater.isNewer(remoteVer, BuildConfig.VERSION_NAME)) return
 
-        val url = message.data["download_url"].orEmpty()
-        val notes = message.data["notes"].orEmpty()
+        val rawUrl = message.data["download_url"].orEmpty().trim()
+        val safeUrl = if (AppUpdater.isTrustedDownloadUrl(rawUrl)) rawUrl else ""
+        val notes = message.data["notes"].orEmpty().take(300)
         AppUpdater().showUpdateNotification(
             applicationContext,
             UpdateRelease(
                 version = remoteVer,
-                downloadUrl = url,
+                downloadUrl = safeUrl,
                 notes = notes,
             ),
         )

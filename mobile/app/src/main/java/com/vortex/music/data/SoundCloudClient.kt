@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -34,6 +35,25 @@ class SoundCloudClient {
         .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    private val scHosts = setOf("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "on.soundcloud.com")
+
+    fun normalizeSoundCloudUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val candidate = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+            trimmed.contains("://") -> return null
+            else -> "https://$trimmed"
+        }
+        val parsed = candidate.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "https" || parsed.host.lowercase() !in scHosts) return null
+        if (parsed.encodedPath.isBlank() || parsed.encodedPath == "/") return null
+        return parsed.toString()
+    }
+
+    fun isSoundCloudUrl(raw: String): Boolean = normalizeSoundCloudUrl(raw) != null
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -130,6 +150,7 @@ class SoundCloudClient {
                 val mime = fmt["mime_type"]?.jsonPrimitive?.content.orEmpty()
                 val snipped = tc["snipped"]?.jsonPrimitive?.booleanOrNull == true
                 val tcUrl = tc["url"]?.jsonPrimitive?.content ?: continue
+                if (!tcUrl.startsWith("https://api-v2.soundcloud.com/")) continue
                 val baseRank = when {
                     proto == "progressive" && mime.contains("mpeg") -> 0
                     proto == "hls" && mime.contains("mp4") -> 1
@@ -154,7 +175,7 @@ class SoundCloudClient {
                 val streamUrl = runCatching {
                     json.parseToJsonElement(rBody).jsonObject["url"]?.jsonPrimitive?.content
                 }.getOrNull()
-                if (!streamUrl.isNullOrBlank()) {
+                if (!streamUrl.isNullOrBlank() && streamUrl.startsWith("https://")) {
                     return@withContext SoundCloudStream(
                         url = streamUrl,
                         isHls = cand.isHls,
@@ -170,8 +191,9 @@ class SoundCloudClient {
     }
 
     suspend fun resolveUrl(rawUrl: String): Pair<String, List<TrackItem>>? = withContext(Dispatchers.IO) {
+        val safeUrl = normalizeSoundCloudUrl(rawUrl) ?: return@withContext null
         val cid = getClientId() ?: return@withContext null
-        val body = httpGet("https://api-v2.soundcloud.com/resolve?url=${enc(rawUrl.trim())}&client_id=${enc(cid)}")
+        val body = httpGet("https://api-v2.soundcloud.com/resolve?url=${enc(safeUrl)}&client_id=${enc(cid)}")
             ?: return@withContext null
         try {
             val v = json.parseToJsonElement(body).jsonObject

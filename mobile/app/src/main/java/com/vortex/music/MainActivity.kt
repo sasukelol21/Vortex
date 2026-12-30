@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
         }
         val text = intent.dataString
             ?: if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
-        if (!text.isNullOrBlank()) {
+        if (!text.isNullOrBlank() && text.length <= 65_536) {
             controller.handleDeepLink(text)
         }
     }
@@ -172,7 +172,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        controller.release()
+        // Keep the singleton VortexPlayerController alive across configuration changes / background
+        // activity recreation so screen-off playback continues uninterrupted; flush state on finish.
+        if (isFinishing && !isChangingConfigurations) {
+            controller.flushState()
+        }
     }
 }
 
