@@ -8,6 +8,7 @@
   Reproductor de música nativo para Windows y Android, hecho en Rust y Kotlin.<br />
   <a href="https://sasukelol21.github.io/Vortex/">Web oficial</a> ·
   <a href="https://github.com/sasukelol21/Vortex/releases">Descargas</a> ·
+  <a href="https://discord.gg/WrN2kkUgRm">Discord</a> ·
   <a href="README.md">English</a> · <strong>Español</strong>
 </p>
 
@@ -95,6 +96,10 @@ gradle assembleRelease
 ```
 
 El APK se genera en `mobile/app/build/outputs/apk/release/`.
+
+## Soporte y comunidad
+
+¿Necesitas ayuda, quieres reportar un error o proponer mejoras? Únete al servidor oficial de Discord: [discord.gg/WrN2kkUgRm](https://discord.gg/WrN2kkUgRm).
 
 ## Créditos y licencia
 
