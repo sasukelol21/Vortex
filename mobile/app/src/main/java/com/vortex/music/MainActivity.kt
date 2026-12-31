@@ -133,6 +133,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Volume keys always change the music volume, also while paused (not the ringtone).
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        setUpImageCache()
 
         controller = VortexPlayerController.getInstance(applicationContext)
         UpdateCheckJobService.schedule(applicationContext)
@@ -155,6 +158,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    /** Covers never change, so keep them on the phone instead of downloading them again. */
+    private fun setUpImageCache() {
+        if (imageCacheReady) return
+        imageCacheReady = true
+        val app = applicationContext
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(app)
+                .respectCacheHeaders(false)
+                .crossfade(150)
+                .diskCache {
+                    coil.disk.DiskCache.Builder()
+                        .directory(app.cacheDir.resolve("covers"))
+                        .maxSizeBytes(150L * 1024L * 1024L)
+                        .build()
+                }
+                .build()
+        )
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -198,6 +220,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/** Only one image cache may exist per process, also if the activity is recreated. */
+private var imageCacheReady = false
 
 @Composable
 private fun VortexMobileRoot(

@@ -20,6 +20,7 @@ import com.vortex.music.BuildConfig
 import com.vortex.music.data.AppUpdater
 import com.vortex.music.data.InnertubeClient
 import com.vortex.music.data.LocalMusicScanner
+import com.vortex.music.data.ResumeState
 import com.vortex.music.data.SoundCloudClient
 import com.vortex.music.data.SpotifyImporter
 import com.vortex.music.data.UpdateRelease
@@ -45,6 +46,7 @@ import com.vortex.music.model.TrackSource
 import com.vortex.music.model.UserProfile
 import com.vortex.music.model.VortexI18n
 import com.vortex.music.model.VortexThemeId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +63,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.random.Random
 
@@ -154,6 +159,13 @@ class VortexPlayerController(private val appContext: Context) {
     private var consecutiveErrors: Int = 0
     private var lastTrackEndedAtMs: Long = 0L
     private var retriedTrackId: String? = null
+    private var retryCount = 0
+    private var lastRetryAtMs = 0L
+    private var retryJob: Job? = null
+    private var bufferingSinceMs = 0L
+    private var lastResumeSaveMs = 0L
+    private val connectLock = Mutex()
+    private val startupLoaded = CompletableDeferred<Unit>()
     private var prequeuedNextIndex: Int = -1
     private var prequeuedTrackId: String? = null
     // Tracks added with "Play next": they win over shuffle while they sit right after the current one.
@@ -165,6 +177,7 @@ class VortexPlayerController(private val appContext: Context) {
         VortexPlaybackService.onSkipPrevious = { prevTrack() }
         VortexPlaybackService.onTrackEnded = { onTrackEnded() }
         VortexPlaybackService.onAutoTransition = { mediaId -> onNativeAutoTransition(mediaId) }
+        VortexPlaybackService.onShutdown = { onServiceShutdown() }
         scope.launch {
             val idx = store.loadIndex()
             val activeId = idx.activeProfileId?.takeIf { id -> idx.profiles.any { it.id == id } }
@@ -189,6 +202,11 @@ class VortexPlayerController(private val appContext: Context) {
                     stats = saved.stats,
                 )
             }
+            try {
+                restoreResume(activeId)
+            } finally {
+                startupLoaded.complete(Unit)
+            }
             connectMediaSession()
             refreshLocalMusic()
             loadDiscoverIfNeeded()
@@ -199,12 +217,18 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     private suspend fun connectMediaSession() {
+        connectLock.withLock { connectLocked() }
+    }
+
+    private suspend fun connectLocked() {
+        if (controller?.isConnected == true) return
         try {
             val token = SessionToken(appContext, ComponentName(appContext, VortexPlaybackService::class.java))
             val ctrl = MediaController.Builder(appContext, token).buildAsync().await()
             ctrl.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     _state.update { it.copy(isPlaying = isPlaying) }
+                    if (!isPlaying) saveResumeAsync()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -222,6 +246,10 @@ class VortexPlayerController(private val appContext: Context) {
                         val cfg = _state.value.settings
                         VortexPlaybackService.applyEqualizer(cfg.eqEnabled, cfg.eqBands)
                         VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
+                        // Playback resumed by the system arrives with a single song: queue the next one.
+                        if (ctrl.mediaItemCount == 1 && prequeuedTrackId == null && prequeueJob?.isActive != true && playJob?.isActive != true) {
+                            prequeueNextTrack()
+                        }
                     }
                 }
 
@@ -230,14 +258,14 @@ class VortexPlayerController(private val appContext: Context) {
                     val resumePos = (ctrl.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs).coerceAtLeast(0L)
                     // Mid-song recovery: NEVER skip to the next song on a transient chunk/stream error!
                     // Instead, invalidate the cached URL, re-resolve a fresh stream for the SAME song, and resume at resumePos!
-                    if (curTrack != null && retriedTrackId != curTrack.id) {
-                        retriedTrackId = curTrack.id
-                        val ytId = if (curTrack.id.startsWith("sp:")) spToYtCache[curTrack.id] else curTrack.id
-                        if (!ytId.isNullOrBlank()) api.invalidateStreamCache(ytId)
-                        startCurrentTrack(resumeFromMs = resumePos)
+                    if (curTrack != null && retrySameTrack(curTrack, resumePos)) return
+                    _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
+                    if (resumePos > 10_000L) {
+                        // Stay on this song; pressing play carries on from here.
+                        _state.update { it.copy(positionMs = resumePos) }
+                        showToast(VortexI18n.t("Se cortó la conexión. Pulsa play para seguir", "Connection lost. Press play to continue"))
                         return
                     }
-                    _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                     consecutiveErrors += 1
                     if (consecutiveErrors <= 2 && _state.value.queue.size > 1) {
                         showToast(VortexI18n.t("No se pudo reproducir — saltando a la siguiente…", "Could not play — skipping to next…"))
@@ -248,10 +276,91 @@ class VortexPlayerController(private val appContext: Context) {
                     }
                 }
             })
+            controller?.release()
             controller = ctrl
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {
             showToast(VortexI18n.t("Iniciando motor de audio…", "Starting audio engine…"))
         }
+    }
+
+    /** Up to three fresh attempts on the same song, with a growing pause between them. */
+    private fun retrySameTrack(track: TrackItem, resumePos: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (retriedTrackId != track.id || now - lastRetryAtMs > 60_000L) retryCount = 0
+        if (retryCount >= 3) return false
+        retriedTrackId = track.id
+        lastRetryAtMs = now
+        val wait = retryCount * 2_000L
+        retryCount += 1
+        val ytId = if (track.id.startsWith("sp:")) spToYtCache[track.id] else track.id
+        if (!ytId.isNullOrBlank()) api.invalidateStreamCache(ytId)
+        VortexPlaybackService.acquireTransitionWakeLock()
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(wait)
+            // At least 1 ms so the retry is not counted as a new play.
+            if (_state.value.currentTrack?.id == track.id) startCurrentTrack(resumeFromMs = resumePos.coerceAtLeast(1L))
+        }
+        return true
+    }
+
+    private fun saveResumeAsync() {
+        val s = _state.value
+        val pid = s.activeProfileId ?: return
+        if (s.queueIndex !in s.queue.indices) return
+        val from = (s.queueIndex - 50).coerceAtLeast(0)
+        val to = (from + 200).coerceAtMost(s.queue.size)
+        val snapshot = ResumeState(pid, s.queue.subList(from, to).toList(), s.queueIndex - from, s.positionMs)
+        scope.launch { store.saveResume(snapshot) }
+    }
+
+    private suspend fun restoreResume(profileId: String?) {
+        val saved = store.loadResume() ?: return
+        if (saved.profileId != profileId || saved.index !in saved.queue.indices) return
+        _state.update {
+            if (it.queue.isNotEmpty()) it else it.copy(
+                queue = saved.queue,
+                queueIndex = saved.index,
+                positionMs = saved.positionMs,
+                durationMs = saved.queue[saved.index].durationMs,
+            )
+        }
+    }
+
+    /**
+     * Song and position for Android's "resume playback" card (after a reboot) and for the
+     * play button of headphones when the app is closed.
+     */
+    suspend fun resumptionItem(): Pair<MediaItem, Long>? {
+        startupLoaded.await()
+        val s = _state.value
+        val track = s.currentTrack ?: return null
+        val built = withTimeoutOrNull(4_000L) {
+            try {
+                buildPlayableMediaItem(track)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        // With no network yet (just after booting) the card still shows the song; playing it
+        // then goes through the normal retry, which fetches a fresh stream.
+        val item = built?.first ?: MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(Uri.parse("https://offline.invalid/"))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .apply { track.bestCoverUrl()?.let { setArtworkUri(Uri.parse(it)) } }
+                    .build()
+            )
+            .build()
+        if (controller?.isConnected != true) scope.launch { connectMediaSession() }
+        return item to s.positionMs
     }
 
     private fun startTicker() {
@@ -263,8 +372,10 @@ class VortexPlayerController(private val appContext: Context) {
                 lastTickAtMs = now
 
                 val ctrl = controller
-                val pos = ctrl?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
-                val dur = ctrl?.duration?.takeIf { it > 0L } ?: _state.value.durationMs
+                // An empty player reports position 0; keep the restored one until something is loaded.
+                val hasItem = ctrl != null && ctrl.mediaItemCount > 0
+                val pos = if (ctrl != null && hasItem) ctrl.currentPosition.coerceAtLeast(0L) else _state.value.positionMs
+                val dur = ctrl?.duration?.takeIf { hasItem && it > 0L } ?: _state.value.durationMs
                 val playing = ctrl?.isPlaying == true
 
                 val sleepRem = sleepDeadlineMs?.let { dl ->
@@ -275,6 +386,23 @@ class VortexPlayerController(private val appContext: Context) {
                         showToast(VortexI18n.t("Temporizador finalizado — música pausada", "Sleep timer ended — music paused"))
                         null
                     } else rem
+                }
+
+                // Stuck loading for 15 s while it should be playing: ask for a fresh stream.
+                val stuck = ctrl != null && ctrl.playWhenReady &&
+                    ctrl.playbackState == Player.STATE_BUFFERING && !_state.value.isLoadingTrack
+                if (!stuck) {
+                    bufferingSinceMs = 0L
+                } else if (bufferingSinceMs == 0L) {
+                    bufferingSinceMs = now
+                } else if (now - bufferingSinceMs > 15_000L) {
+                    bufferingSinceMs = 0L
+                    _state.value.currentTrack?.let { retrySameTrack(it, pos) }
+                }
+
+                if (playing && now - lastResumeSaveMs >= 5_000L) {
+                    lastResumeSaveMs = now
+                    saveResumeAsync()
                 }
 
                 if (playing) {
@@ -964,6 +1092,7 @@ class VortexPlayerController(private val appContext: Context) {
             )
         }
         persistAsync()
+        saveResumeAsync()
 
         val cfg = _state.value.settings
         VortexPlaybackService.applySpeedPitch(cfg.speed, cfg.pitch)
@@ -992,7 +1121,10 @@ class VortexPlayerController(private val appContext: Context) {
         prequeuedTrackId = null
         if (resumeFromMs == 0L) {
             retriedTrackId = null
+            retryJob?.cancel()
         }
+        bufferingSinceMs = 0L
+        saveResumeAsync()
         playJob = scope.launch {
             _state.update {
                 it.copy(
@@ -1024,8 +1156,10 @@ class VortexPlayerController(private val appContext: Context) {
                     )
                 }
                 persistAsync()
+            }
 
-                // Load synced lyrics in parallel!
+            // Load synced lyrics in parallel!
+            if (resumeFromMs == 0L || _state.value.lyrics.isEmpty()) {
                 launch {
                     val lines = api.fetchLyrics(track)
                     if (_state.value.currentTrack?.id == track.id) {
@@ -1035,7 +1169,7 @@ class VortexPlayerController(private val appContext: Context) {
             }
 
             // Ensure MediaController is ready
-            if (controller == null) connectMediaSession()
+            if (controller?.isConnected != true) connectMediaSession()
             val ctrl = controller
             if (ctrl == null) {
                 _state.update { it.copy(isLoadingTrack = false) }
@@ -1052,7 +1186,8 @@ class VortexPlayerController(private val appContext: Context) {
             }
             val (item, resolvedDur) = built
 
-            if (_state.value.currentTrack?.id != track.id) return@launch
+            // isActive: a job cancelled by the swipe-away must not start the service again.
+            if (!isActive || _state.value.currentTrack?.id != track.id) return@launch
 
             try {
                 if (ctrl.isConnected) {
@@ -1098,9 +1233,29 @@ class VortexPlayerController(private val appContext: Context) {
         }
     }
 
+    /** The app was swiped away: stop everything, but keep the song and position to resume later. */
+    private fun onServiceShutdown() {
+        playJob?.cancel()
+        prequeueJob?.cancel()
+        prequeuedNextIndex = -1
+        prequeuedTrackId = null
+        sleepDeadlineMs = null
+        retryJob?.cancel()
+        controller?.release()
+        controller = null
+        _state.update { it.copy(isPlaying = false, isLoadingTrack = false, sleepRemainingSec = null) }
+        persistAsync()
+        saveResumeAsync()
+    }
+
     fun togglePlayPause() {
-        val ctrl = controller ?: return
         val s = _state.value
+        val ctrl = controller
+        if (ctrl == null) {
+            // Reopened after a swipe-away: reconnect and carry on from where it was.
+            if (s.currentTrack != null) startCurrentTrack(resumeFromMs = s.positionMs)
+            return
+        }
         if (s.currentTrack == null) {
             val pool = (s.history + s.likedTracks + s.discoverTracks + s.localTracks).distinctBy { it.id }
             if (pool.isNotEmpty()) playFromList(pool, 0)
@@ -1110,7 +1265,8 @@ class VortexPlayerController(private val appContext: Context) {
             ctrl.pause()
         } else {
             if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
-                startCurrentTrack()
+                // Idle means nothing loaded yet or a cut stream: carry on from the same point.
+                startCurrentTrack(resumeFromMs = if (ctrl.playbackState == Player.STATE_IDLE) s.positionMs else 0L)
             } else {
                 ctrl.play()
             }
@@ -1695,6 +1851,7 @@ class VortexPlayerController(private val appContext: Context) {
 
     fun flushState() {
         persistAsync()
+        saveResumeAsync()
     }
 
     fun release() {

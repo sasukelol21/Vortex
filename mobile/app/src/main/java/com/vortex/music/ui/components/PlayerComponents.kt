@@ -17,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -116,6 +118,13 @@ fun formatMs(ms: Long): String {
     return "%d:%02d".format(m, s)
 }
 
+/** Lists show covers tiny, so ask the server for a small one: it loads much sooner. */
+private fun smallCoverUrl(url: String): String = when {
+    url.endsWith("/hqdefault.jpg") -> url.removeSuffix("hqdefault.jpg") + "mqdefault.jpg"
+    "-t500x500." in url -> url.replace("-t500x500.", "-t300x300.")
+    else -> url.replace(Regex("=w\\d+-h\\d+"), "=w226-h226")
+}
+
 @Composable
 fun CoverArt(
     url: String?,
@@ -139,7 +148,7 @@ fun CoverArt(
         )
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = if (size <= 64.dp) smallCoverUrl(url) else url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -348,7 +357,8 @@ fun FullPlayerOverlay(
     var activeTab by remember { mutableIntStateOf(0) } // 0=Now, 1=Letras, 2=Sonido, 3=Cola
     val liked = state.isLiked(track.id)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // The player swallows taps on its empty areas; otherwise they reach the song list behind it.
+    Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         AuroraBackdrop(
             palette = palette,
             enabled = state.settings.auroraEnabled && state.settings.animationsEnabled,

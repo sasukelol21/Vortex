@@ -20,9 +20,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.ListenableFuture
 import com.vortex.music.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.guava.future
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -32,11 +39,25 @@ import kotlin.math.roundToInt
  * - Full 3-button lock-screen & notification controls (Previous | Play/Pause | Next) + Bluetooth skip
  * - Auto-pause when headphones disconnect (`handleAudioBecomingNoisy`)
  * - Immediate stop & notification removal when the user swipes Vortex away from Recent Apps
+ * - Playback resumption: Android's media card after a reboot, and headphone play with the app closed
  * - Lazy native Android Equalizer attached to ExoPlayer's audioSessionId
  */
-class VortexPlaybackService : MediaSessionService() {
+class VortexPlaybackService : MediaLibraryService() {
 
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @OptIn(UnstableApi::class)
+    private val sessionCallback = object : MediaLibrarySession.Callback {
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
+            val (item, positionMs) = VortexPlayerController.getInstance(applicationContext).resumptionItem()
+                ?: throw UnsupportedOperationException("Nothing to resume")
+            MediaSession.MediaItemsWithStartPosition(listOf(item), 0, positionMs)
+        }
+    }
     private var player: ExoPlayer? = null
     private var equalizer: Equalizer? = null
     private var transitionWakeLock: PowerManager.WakeLock? = null
@@ -57,6 +78,10 @@ class VortexPlaybackService : MediaSessionService() {
 
         @Volatile
         var onAutoTransition: ((String) -> Unit)? = null
+
+        /** Called when the app is swiped away, so the UI side lets go of the service. */
+        @Volatile
+        var onShutdown: (() -> Unit)? = null
 
         @Volatile
         var currentUserAgent: String =
@@ -254,6 +279,15 @@ class VortexPlaybackService : MediaSessionService() {
             override fun seekToPreviousMediaItem() {
                 mainHandler.post { onSkipPrevious?.invoke() }
             }
+
+            // Some headphones send "rewind" / "fast forward" instead of previous / next.
+            override fun seekBack() {
+                mainHandler.post { onSkipPrevious?.invoke() }
+            }
+
+            override fun seekForward() {
+                mainHandler.post { onSkipNext?.invoke() }
+            }
         }
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -266,9 +300,12 @@ class VortexPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        mediaSession = MediaSession.Builder(this, sessionPlayer)
+        mediaSession = MediaLibrarySession.Builder(this, sessionPlayer, sessionCallback)
             .setSessionActivity(pendingActivity)
             .build()
+
+        // The system can start this service without opening the app: the queue lives in the controller.
+        VortexPlayerController.getInstance(applicationContext)
     }
 
     private fun initEqualizer(sessionId: Int) {
@@ -305,7 +342,7 @@ class VortexPlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     /**
      * Spotify-style swipe-to-close behavior:
@@ -313,15 +350,31 @@ class VortexPlaybackService : MediaSessionService() {
      * while simply minimizing/locking the phone continues background playback normally.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Order matters: the app's controller keeps the service bound, so it has to let go first,
+        // and the session and player are released here instead of waiting for onDestroy.
+        instance = null
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            onShutdown?.invoke()
+        } catch (_: Throwable) {
+        }
         try {
             player?.run {
                 pause()
                 stop()
                 clearMediaItems()
             }
+            mediaSession?.let {
+                removeSession(it)
+                it.release()
+            }
+            mediaSession = null
+            player?.release()
+            player = null
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
         }
+        releaseWakeLockInternal()
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
@@ -353,6 +406,7 @@ class VortexPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         instance = null
+        serviceScope.cancel()
         releaseWakeLockInternal()
         transitionWakeLock = null
         try {

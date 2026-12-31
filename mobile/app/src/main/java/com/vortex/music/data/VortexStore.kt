@@ -4,15 +4,27 @@ import com.vortex.music.model.BackupFile
 import android.content.Context
 import com.vortex.music.model.PersistedState
 import com.vortex.music.model.ProfileIndex
+import com.vortex.music.model.TrackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** Last queue and position, so playback can continue after a reboot or a swipe-away. */
+@Serializable
+data class ResumeState(
+    val profileId: String,
+    val queue: List<TrackItem>,
+    val index: Int,
+    val positionMs: Long,
+)
+
 class VortexStore(private val context: Context) {
+    private val resumeFile = File(context.filesDir, "vortex_resume.json")
     private val legacyFile = File(context.filesDir, "vortex_mobile_state.json")
     private val indexFile = File(context.filesDir, "vortex_profiles.json")
     private val json = Json {
@@ -83,6 +95,19 @@ class VortexStore(private val context: Context) {
 
     suspend fun saveProfile(profileId: String, state: PersistedState) = locked {
         writeAtomic(profileFile(profileId), json.encodeToString(state))
+    }
+
+    suspend fun loadResume(): ResumeState? = locked {
+        if (!resumeFile.exists()) return@locked null
+        try {
+            json.decodeFromString<ResumeState>(resumeFile.readText(Charsets.UTF_8))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun saveResume(state: ResumeState) = locked {
+        writeAtomic(resumeFile, json.encodeToString(state))
     }
 
     suspend fun deleteProfileFile(profileId: String) = locked {
