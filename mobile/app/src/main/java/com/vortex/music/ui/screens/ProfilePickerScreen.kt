@@ -1,5 +1,6 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -92,6 +93,9 @@ fun ProfilePickerScreen(
     previewCovers: List<String>,
     palette: VortexPalette,
     auroraEnabled: Boolean,
+    wallpaperPath: String? = null,
+    wallpaperDim: Float = 0.55f,
+    wallpaperBlur: Float = 0f,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (name: String, colorHex: Long, avatarUrl: String?, avatarArtist: String?) -> Unit,
@@ -188,7 +192,7 @@ fun ProfilePickerScreen(
                         Box(
                             modifier = Modifier
                                 .size(82.dp)
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(vShape(24.dp))
                                 .background(Brush.linearGradient(listOf(c, c.copy(alpha = 0.55f)))),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -215,14 +219,14 @@ fun ProfilePickerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 avatarArtist?.let {
-                                    Text(it, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(it, color = palette.accentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Text(
                                     text = tr("Quitar foto", "Remove photo"),
                                     color = palette.ink3,
                                     fontSize = 11.5.sp,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(vShape(8.dp))
                                         .background(palette.raised)
                                         .clickable {
                                             avatarUrl = null
@@ -288,17 +292,17 @@ fun ProfilePickerScreen(
                             onClick = { runArtistSearch() },
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(vShape(12.dp))
                                 .background(palette.accent.copy(alpha = 0.22f)),
                         ) {
                             if (searchingArtists) {
                                 CircularProgressIndicator(
-                                    color = palette.accent,
+                                    color = palette.accentText,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp),
                                 )
                             } else {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent)
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accentText)
                             }
                         }
                     }
@@ -314,7 +318,7 @@ fun ProfilePickerScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .width(62.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(vShape(12.dp))
                                         .background(if (picked) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
                                         .clickable {
                                             avatarUrl = hit.coverUrl
@@ -331,14 +335,14 @@ fun ProfilePickerScreen(
                                             .clip(CircleShape)
                                             .border(
                                                 width = if (picked) 2.dp else 0.dp,
-                                                color = if (picked) palette.accent else Color.Transparent,
+                                                color = if (picked) palette.accentText else Color.Transparent,
                                                 shape = CircleShape,
                                             ),
                                     )
                                     Spacer(Modifier.height(3.dp))
                                     Text(
                                         text = hit.title,
-                                        color = if (picked) palette.accent else palette.ink2,
+                                        color = if (picked) palette.accentText else palette.ink2,
                                         fontSize = 10.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -364,7 +368,7 @@ fun ProfilePickerScreen(
                 ) {
                     Text(
                         if (editTarget != null) tr("Guardar", "Save") else tr("Crear y entrar", "Create & enter"),
-                        color = palette.accent,
+                        color = palette.accentText,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -381,7 +385,7 @@ fun ProfilePickerScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AuroraBackdrop(palette = palette, enabled = auroraEnabled)
+        AuroraBackdrop(palette, auroraEnabled, wallpaperPath = wallpaperPath, wallpaperDim = wallpaperDim, wallpaperBlur = wallpaperBlur)
 
         // Top-right ES | EN language switcher pill
         Row(
@@ -389,9 +393,9 @@ fun ProfilePickerScreen(
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = 12.dp, end = 16.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.raised.copy(alpha = 0.78f))
-                .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                .clip(vShape(14.dp))
+                .background(palette.card(0.78f))
+                .border(1.dp, palette.rim, vShape(14.dp))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -399,7 +403,7 @@ fun ProfilePickerScreen(
                 val sel = language == l
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(vShape(10.dp))
                         .background(if (sel) palette.accent else Color.Transparent)
                         .clickable { onSelectLanguage(l) }
                         .padding(horizontal = 11.dp, vertical = 5.dp),
@@ -463,7 +467,7 @@ fun ProfilePickerScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .width(132.dp)
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(vShape(22.dp))
                                 .clickable {
                                     if (manageMode) {
                                         editingProfile = profile
@@ -533,16 +537,16 @@ fun ProfilePickerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .width(132.dp)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(vShape(22.dp))
                             .clickable { showCreate = true }
                             .padding(vertical = 4.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(124.dp)
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(vShape(24.dp))
                                 .background(palette.ink.copy(alpha = 0.14f))
-                                .border(1.dp, palette.ink.copy(alpha = 0.14f), RoundedCornerShape(24.dp)),
+                                .border(1.dp, palette.ink.copy(alpha = 0.14f), vShape(24.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -573,9 +577,9 @@ fun ProfilePickerScreen(
                     Spacer(Modifier.height(34.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.raised.copy(alpha = 0.78f))
-                            .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
+                            .background(palette.card(0.78f))
+                            .border(1.dp, palette.rim, vShape(14.dp))
                             .clickable { manageMode = !manageMode }
                             .padding(horizontal = 18.dp, vertical = 9.dp),
                     ) {
@@ -604,9 +608,9 @@ private fun ProfileQuadAvatar(
     Box(
         modifier = Modifier
             .size(124.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(palette.raised.copy(alpha = 0.5f))
-            .border(1.dp, Color.White.copy(alpha = if (isActive) 0.24f else 0.14f), RoundedCornerShape(24.dp)),
+            .clip(vShape(24.dp))
+            .background(palette.card(0.5f))
+            .border(1.dp, Color.White.copy(alpha = if (isActive) 0.24f else 0.14f), vShape(24.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (!avatarUrl.isNullOrBlank()) {

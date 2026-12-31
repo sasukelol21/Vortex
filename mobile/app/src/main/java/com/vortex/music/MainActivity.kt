@@ -1,5 +1,21 @@
 package com.vortex.music
 
+import com.vortex.music.ui.theme.vShape
+import com.vortex.music.ui.theme.VortexTypography
+import com.vortex.music.ui.theme.VortexCorners
+import com.vortex.music.ui.components.VortexIntro
+import com.vortex.music.ui.components.LocalIsPlaying
+import com.vortex.music.ui.components.LocalAnimationsEnabled
+import com.vortex.music.model.AppStyle
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material.icons.rounded.Tune
+import android.app.Activity
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -90,7 +106,7 @@ private enum class MainTab(val es: String, val en: String, val icon: ImageVector
     Home("Inicio", "Home", Icons.Rounded.Home),
     Search("Buscar", "Search", Icons.Rounded.Search),
     Library("Biblioteca", "Library", Icons.Rounded.LibraryMusic),
-    Settings("Ajustes", "Settings", Icons.Rounded.Settings);
+    Settings("Ajustes", "Settings", Icons.Rounded.Tune);
 
     fun title(lang: AppLanguage): String = if (lang == AppLanguage.En) en else es
 }
@@ -190,13 +206,30 @@ private fun VortexMobileRoot(
     onRequestAudioPermission: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
-    val palette = remember(state.settings.themeId, state.settings.themeMode) {
-        paletteFor(state.settings.themeId, state.settings.themeMode)
+    val cfg = state.settings
+    val palette = remember(cfg.style, cfg.themeId, cfg.themeMode, cfg.custom) {
+        paletteFor(cfg)
     }
-    val colorScheme = if (state.settings.themeMode == ThemeMode.Light) {
-        lightColorScheme(primary = palette.accent, background = palette.deep, surface = palette.raised)
+    val custom = cfg.style == AppStyle.Custom
+    SideEffect {
+        VortexCorners.scale = if (custom) cfg.custom.corners.coerceIn(0f, 1.6f) else 1f
+    }
+    val view = LocalView.current
+    LaunchedEffect(palette.isLight) {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = palette.isLight
+                isAppearanceLightNavigationBars = palette.isLight
+            }
+        }
+    }
+    var showIntro by rememberSaveable { mutableStateOf(true) }
+    val density = LocalDensity.current
+    val textScale = if (custom) cfg.custom.textScale.coerceIn(0.9f, 1.15f) else 1f
+    val colorScheme = if (palette.isLight) {
+        lightColorScheme(primary = palette.accentText, background = palette.deep, surface = palette.raised)
     } else {
-        darkColorScheme(primary = palette.accent, background = palette.deep, surface = palette.raised)
+        darkColorScheme(primary = palette.accentText, background = palette.deep, surface = palette.raised)
     }
 
     var currentTab by remember { mutableStateOf(MainTab.Home) }
@@ -224,7 +257,12 @@ private fun VortexMobileRoot(
 
     val bottomInsetPadding = if (state.currentTrack != null) 168.dp else 98.dp
 
-    MaterialTheme(colorScheme = colorScheme) {
+    MaterialTheme(colorScheme = colorScheme, typography = VortexTypography) {
+        CompositionLocalProvider(
+            LocalDensity provides Density(density.density, density.fontScale * textScale),
+            LocalAnimationsEnabled provides cfg.animationsEnabled,
+            LocalIsPlaying provides state.isPlaying,
+        ) {
         AnimatedContent(
             targetState = state.showProfileGate,
             transitionSpec = {
@@ -241,6 +279,9 @@ private fun VortexMobileRoot(
                     previewCovers = (state.likedTracks + state.history).mapNotNull { it.bestCoverUrl() }.distinct().take(4),
                     palette = palette,
                     auroraEnabled = state.settings.auroraEnabled,
+                    wallpaperPath = state.settings.wallpaperPath,
+                    wallpaperDim = state.settings.wallpaperDim,
+                    wallpaperBlur = state.settings.wallpaperBlur,
                     onSelectLanguage = { controller.setLanguage(it) },
                     onSelectProfile = { controller.selectProfile(it) },
                     onCreateProfile = { name, color, url, artist -> controller.createProfile(name, color, url, artist) },
@@ -250,7 +291,13 @@ private fun VortexMobileRoot(
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
-            AuroraBackdrop(palette = palette, enabled = state.settings.auroraEnabled)
+            AuroraBackdrop(
+                palette = palette,
+                enabled = state.settings.auroraEnabled && state.settings.animationsEnabled,
+                wallpaperPath = state.settings.wallpaperPath,
+                wallpaperDim = state.settings.wallpaperDim,
+                wallpaperBlur = state.settings.wallpaperBlur,
+            )
 
             // Main screen viewport
             Box(
@@ -258,7 +305,19 @@ private fun VortexMobileRoot(
                     .fillMaxSize()
                     .statusBarsPadding(),
             ) {
-                when (detailScreen) {
+                val animate = cfg.animationsEnabled
+                AnimatedContent(
+                    targetState = detailScreen to currentTab,
+                    transitionSpec = {
+                        if (animate) {
+                            (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 20 }) togetherWith fadeOut(tween(120))
+                        } else {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        }
+                    },
+                    label = "screen_transition",
+                ) { (shownDetail, shownTab) ->
+                when (shownDetail) {
                     DetailScreen.Artist -> ArtistDetailScreen(
                         state = state,
                         controller = controller,
@@ -285,7 +344,7 @@ private fun VortexMobileRoot(
                         bottomInsetPadding = bottomInsetPadding,
                     )
 
-                    DetailScreen.None -> when (currentTab) {
+                    DetailScreen.None -> when (shownTab) {
                         MainTab.Home -> HomeScreen(
                             state = state,
                             controller = controller,
@@ -329,6 +388,7 @@ private fun VortexMobileRoot(
                             bottomInsetPadding = bottomInsetPadding,
                         )
                     }
+                }
                 }
             }
 
@@ -378,9 +438,9 @@ private fun VortexMobileRoot(
                 bannerText?.let { msg ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(vShape(16.dp))
                             .background(palette.popover)
-                            .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                            .border(1.dp, palette.rim, vShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Text(msg, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -454,6 +514,10 @@ private fun VortexMobileRoot(
         }
             }
         }
+        if (showIntro && cfg.animationsEnabled) {
+            VortexIntro(palette = palette, onDone = { showIntro = false })
+        }
+        }
     }
 }
 
@@ -469,9 +533,9 @@ private fun FloatingBottomNav(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(vShape(22.dp))
             .background(palette.popover)
-            .border(1.dp, palette.rim, RoundedCornerShape(22.dp))
+            .border(1.dp, palette.rim, vShape(22.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
@@ -482,18 +546,18 @@ private fun FloatingBottomNav(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(vShape(16.dp))
                     .background(if (selected) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
                     .clickable { onSelect(tab) }
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 13.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = lbl,
-                        tint = if (selected) palette.accent else palette.ink3,
-                        modifier = Modifier.size(22.dp),
+                        tint = if (selected) palette.accentText else palette.ink3,
+                        modifier = Modifier.size(24.dp),
                     )
                     if (tab == MainTab.Settings && hasUpdate) {
                         Box(
@@ -505,13 +569,6 @@ private fun FloatingBottomNav(
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = lbl,
-                    color = if (selected) palette.ink else palette.ink3,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                )
             }
         }
     }

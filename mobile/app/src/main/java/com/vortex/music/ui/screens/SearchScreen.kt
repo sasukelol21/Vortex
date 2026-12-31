@@ -1,5 +1,7 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
+import com.vortex.music.ui.components.SwipeToQueue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,13 +93,13 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.raised.copy(alpha = 0.85f))
-                .border(1.dp, palette.rim, RoundedCornerShape(20.dp))
+                .clip(vShape(20.dp))
+                .background(palette.card(0.85f))
+                .border(1.dp, palette.rim, vShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accentText, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Box(modifier = Modifier.weight(1f)) {
                 if (localQuery.isEmpty()) {
@@ -135,7 +137,7 @@ fun SearchScreen(
             }
             if (state.searching) {
                 CircularProgressIndicator(
-                    color = palette.accent,
+                    color = palette.accentText,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(16.dp),
                 )
@@ -174,8 +176,8 @@ fun SearchScreen(
                     val sel = filterTab == idx
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) palette.accent else palette.raised.copy(alpha = 0.7f))
+                            .clip(vShape(14.dp))
+                            .background(if (sel) palette.accent else palette.card(0.7f))
                             .clickable { filterTab = idx }
                             .padding(horizontal = 13.dp, vertical = 6.dp),
                     ) {
@@ -193,13 +195,13 @@ fun SearchScreen(
         // Sleek 2dp progress bar that NEVER jumps the results list down!
         if (state.searching) {
             LinearProgressIndicator(
-                color = palette.accent,
+                color = palette.accentText,
                 trackColor = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 2.dp)
                     .height(2.dp)
-                    .clip(RoundedCornerShape(2.dp)),
+                    .clip(vShape(2.dp)),
             )
         }
 
@@ -407,6 +409,7 @@ fun SearchScreen(
                         )
                     }
                     itemsIndexed(bundle.songs, key = { idx, s -> "sr_${idx}_${s.id}" }) { idx, song ->
+                        SwipeToQueue(palette = palette, label = tr("A la cola", "Queue"), onQueue = { controller.enqueue(song) }) {
                         TrackRowItem(
                             track = song,
                             palette = palette,
@@ -417,6 +420,7 @@ fun SearchScreen(
                             onMoreClick = { onTrackMenu(song) },
                             modifier = Modifier.padding(horizontal = 10.dp),
                         )
+                        }
                     }
                 }
             }
@@ -435,9 +439,9 @@ private fun EntityHeroCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.raised.copy(alpha = 0.75f))
-            .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+            .clip(vShape(18.dp))
+            .background(palette.card(0.75f))
+            .border(1.dp, palette.rim, vShape(18.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -446,7 +450,7 @@ private fun EntityHeroCard(
         CoverArt(url = entity.coverUrl, palette = palette, size = 64.dp, radius = radius)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(topLabel, color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(topLabel, color = palette.accentText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text(
                 entity.title,
                 color = palette.ink,

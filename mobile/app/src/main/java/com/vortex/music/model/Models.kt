@@ -132,10 +132,55 @@ enum class VortexThemeId(val displayName: String, val enName: String, val isPurp
     Sage("Salvia", "Sage", false),
     Teal("Turquesa", "Teal", false),
     Cyan("Cian Eléctrico", "Electric Cyan", false),
-    Cobalt("Cobalto", "Cobalt", false);
+    Cobalt("Cobalto", "Cobalt", false),
+    Boreal("Boreal", "Boreal", false),
+    Midnight("Medianoche", "Midnight", false),
+    Cherry("Cereza", "Cherry", false),
+    Mint("Menta", "Mint", false),
+    Sand("Arena", "Sand", false),
+    PureBlack("Negro puro", "Pure black", false);
 
     fun label(lang: AppLanguage): String = if (lang == AppLanguage.En) enName else displayName
 }
+
+/** Full looks. Classic keeps the colour themes; the others replace them. */
+@Serializable
+enum class AppStyle {
+    Classic,
+    YellowGlass,
+    DarkRed,
+    Custom,
+}
+
+@Serializable
+enum class CardStyle {
+    Glass,
+    Solid,
+    Minimal,
+}
+
+@Serializable
+data class CustomStyle(
+    val accent: Long = 0xFF2FD18B,
+    val background: Long = 0xFF0B1512,
+    val cards: CardStyle = CardStyle.Glass,
+    val cardOpacity: Float = 0.7f,
+    val corners: Float = 1.0f,
+    val textScale: Float = 1.0f,
+)
+
+@Serializable
+data class BackupProfile(
+    val profile: UserProfile,
+    val state: PersistedState,
+)
+
+@Serializable
+data class BackupFile(
+    val app: String = "vortex",
+    val version: Int = 1,
+    val profiles: List<BackupProfile> = emptyList(),
+)
 
 @Serializable
 data class AppSettings(
@@ -150,6 +195,12 @@ data class AppSettings(
     val eqEnabled: Boolean = false,
     val eqPreset: String = "Plano",
     val eqBands: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val style: AppStyle = AppStyle.Classic,
+    val custom: CustomStyle = CustomStyle(),
+    val wallpaperPath: String? = null,
+    val wallpaperDim: Float = 0.55f,
+    val wallpaperBlur: Float = 0f,
+    val animationsEnabled: Boolean = true,
 )
 
 @Serializable

@@ -1,5 +1,7 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
+import com.vortex.music.model.AppStyle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,7 +69,7 @@ fun SettingsScreen(
     ) {
         item {
             Text(tr("Ajustes", "Settings"), color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(tr("Idioma, perfiles, temas morados y estadísticas", "Language, profiles, purple themes, and stats"), color = palette.ink3, fontSize = 13.sp)
+            Text(tr("Idioma, perfiles, estilos y estadísticas", "Language, profiles, styles, and stats"), color = palette.ink3, fontSize = 13.sp)
         }
 
         // Language card (ES / EN)
@@ -146,12 +148,12 @@ fun SettingsScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
                             .background(palette.accent.copy(alpha = 0.22f))
                             .clickable { controller.openProfileGate() }
                             .padding(horizontal = 13.dp, vertical = 8.dp),
                     ) {
-                        Text(tr("Cambiar", "Switch"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Cambiar", "Switch"), color = palette.accentText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -173,8 +175,10 @@ fun SettingsScreen(
             }
         }
 
-        // Theme & Dark/Light Mode card
-        item {
+        item { StyleSettingsCard(state, controller, palette) }
+
+        // Theme & Dark/Light Mode card (classic style only)
+        if (cfg.style == AppStyle.Classic) item {
             SettingsCard(palette) {
                 Text(tr("Apariencia", "Appearance"), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
@@ -218,7 +222,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text(tr("Otros estilos", "Other styles"), color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("Otros colores", "Other colours"), color = palette.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -279,7 +283,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(artist, color = palette.ink, fontSize = 13.sp)
-                            Text(if (isEn) "$count plays" else "$count repr.", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (isEn) "$count plays" else "$count repr.", color = palette.accentText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -300,12 +304,12 @@ fun SettingsScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
                             .background(palette.accent.copy(alpha = 0.22f))
                             .clickable { controller.clearCache() }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Text(tr("Limpiar", "Clear"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Limpiar", "Clear"), color = palette.accentText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -329,7 +333,7 @@ fun SettingsScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
                             .background(palette.accent.copy(alpha = 0.22f))
                             .clickable(enabled = !state.updateChecking && !state.updateDownloading) {
                                 controller.checkForUpdates(silent = false)
@@ -338,7 +342,7 @@ fun SettingsScreen(
                     ) {
                         Text(
                             if (state.updateChecking) tr("Comprobando…", "Checking…") else tr("Buscar", "Check"),
-                            color = palette.accent,
+                            color = palette.accentText,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -351,14 +355,14 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
                             .background(palette.deep.copy(alpha = 0.6f))
-                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), vShape(14.dp))
                             .padding(12.dp),
                     ) {
                         Text(
                             tr("Nueva versión v${avail.version} disponible", "New version v${avail.version} available"),
-                            color = palette.accent,
+                            color = palette.accentText,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -370,7 +374,7 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(vShape(12.dp))
                                 .background(palette.accent)
                                 .clickable(enabled = !state.updateDownloading) {
                                     controller.downloadAndInstallUpdate()
@@ -397,12 +401,16 @@ fun SettingsScreen(
             }
         }
 
+        item { BackupSettingsCard(state, controller, palette) }
+
+        item { SupportSettingsCard(state, controller, palette) }
+
         // About card
         item {
             SettingsCard(palette) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_vortex_logo),
+                        painter = painterResource(id = R.drawable.vortex_logo_round),
                         contentDescription = "Vortex",
                         modifier = Modifier
                             .size(40.dp)
@@ -411,7 +419,7 @@ fun SettingsScreen(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("Vortex Mobile ${BuildConfig.VERSION_NAME}", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(tr("Creado por sasukelol21", "Created by sasukelol21"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Creado por sasukelol21", "Created by sasukelol21"), color = palette.accentText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -437,9 +445,9 @@ private fun SettingsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.raised.copy(alpha = 0.72f))
-            .border(1.dp, palette.rim, RoundedCornerShape(20.dp))
+            .clip(vShape(20.dp))
+            .background(palette.card(0.72f))
+            .border(1.dp, palette.rim, vShape(20.dp))
             .padding(16.dp),
     ) {
         content()
@@ -456,7 +464,7 @@ private fun ModePill(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(vShape(14.dp))
             .background(if (active) palette.accent else palette.deep.copy(alpha = 0.6f))
             .clickable(onClick = onClick)
             .padding(vertical = 9.dp),
@@ -483,12 +491,12 @@ private fun ThemeChip(
     val preview = paletteFor(themeId, mode)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(vShape(14.dp))
             .background(if (selected) palette.accent.copy(alpha = 0.25f) else palette.deep.copy(alpha = 0.55f))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) palette.accent else palette.rim,
-                shape = RoundedCornerShape(14.dp),
+                color = if (selected) palette.accentText else palette.rim,
+                shape = vShape(14.dp),
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -519,12 +527,12 @@ private fun StatBox(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(vShape(14.dp))
             .background(palette.deep.copy(alpha = 0.55f))
             .padding(12.dp),
     ) {
         Text(label, color = palette.ink3, fontSize = 11.5.sp)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = palette.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Text(value, color = palette.accentText, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
     }
 }

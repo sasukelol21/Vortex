@@ -1,5 +1,14 @@
 package com.vortex.music.ui.components
 
+import com.vortex.music.ui.theme.vShape
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -118,7 +127,7 @@ fun CoverArt(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(radius))
+            .clip(vShape(radius))
             .background(palette.raised),
         contentAlignment = Alignment.Center,
     ) {
@@ -153,18 +162,31 @@ fun TrackRowItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(vShape(14.dp))
             .background(if (isCurrent) palette.accent.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverArt(url = track.bestCoverUrl(), palette = palette, size = 48.dp, radius = 10.dp)
+        Box(contentAlignment = Alignment.Center) {
+            CoverArt(url = track.bestCoverUrl(), palette = palette, size = 48.dp, radius = 10.dp)
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(vShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayingBars(color = Color.White)
+                }
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                color = if (isCurrent) palette.accent else palette.ink,
+                color = if (isCurrent) palette.accentText else palette.ink,
                 fontSize = 14.sp,
                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
@@ -186,10 +208,9 @@ fun TrackRowItem(
         }
         if (onToggleLike != null) {
             IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Me gusta",
-                    tint = if (isLiked) palette.accent else palette.ink3,
+                LikeIcon(
+                    liked = isLiked,
+                    tint = if (isLiked) palette.accentText else palette.ink3,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -229,9 +250,9 @@ fun MiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .height(64.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(vShape(20.dp))
             .background(palette.popover)
-            .border(1.dp, palette.rim, RoundedCornerShape(20.dp))
+            .border(1.dp, palette.rim, vShape(20.dp))
             .clickable(onClick = onExpand),
     ) {
         // Full-bar progress fill (Vortex Desktop IslandScrubber signature look!)
@@ -278,14 +299,14 @@ fun MiniPlayerBar(
                 Icon(
                     imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "Me gusta",
-                    tint = if (liked) palette.accent else palette.ink2,
+                    tint = if (liked) palette.accentText else palette.ink2,
                     modifier = Modifier.size(20.dp),
                 )
             }
             IconButton(onClick = onTogglePlay, modifier = Modifier.size(40.dp)) {
                 if (state.isLoadingTrack) {
                     CircularProgressIndicator(
-                        color = palette.accent,
+                        color = palette.accentText,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(20.dp),
                     )
@@ -328,7 +349,13 @@ fun FullPlayerOverlay(
     val liked = state.isLiked(track.id)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AuroraBackdrop(palette = palette, enabled = state.settings.auroraEnabled)
+        AuroraBackdrop(
+            palette = palette,
+            enabled = state.settings.auroraEnabled && state.settings.animationsEnabled,
+            wallpaperPath = state.settings.wallpaperPath,
+            wallpaperDim = state.settings.wallpaperDim,
+            wallpaperBlur = state.settings.wallpaperBlur,
+        )
 
         Column(
             modifier = Modifier
@@ -385,8 +412,8 @@ fun FullPlayerOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.raised.copy(alpha = 0.72f))
+                    .clip(vShape(16.dp))
+                    .background(palette.card(0.72f))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
@@ -401,7 +428,7 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(vShape(12.dp))
                             .background(if (sel) palette.accent.copy(alpha = 0.28f) else Color.Transparent)
                             .clickable { activeTab = idx }
                             .padding(vertical = 8.dp),
@@ -428,6 +455,15 @@ fun FullPlayerOverlay(
                 ) { tab ->
                     when (tab) {
                         0 -> {
+                            val spinning = LocalAnimationsEnabled.current
+                            val angle = remember { Animatable(0f) }
+                            LaunchedEffect(spinning, state.isPlaying) {
+                                while (spinning && state.isPlaying) {
+                                    angle.snapTo(angle.value % 360f)
+                                    angle.animateTo(angle.value + 360f, tween(14_000, easing = LinearEasing))
+                                }
+                            }
+                            val coverShape = if (spinning) CircleShape else vShape(24.dp)
                             Column(
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -437,9 +473,10 @@ fun FullPlayerOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth(0.86f)
                                         .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(24.dp))
+                                        .graphicsLayer { rotationZ = if (spinning) angle.value else 0f }
+                                        .clip(coverShape)
                                         .background(palette.raised)
-                                        .border(1.dp, palette.rim, RoundedCornerShape(24.dp)),
+                                        .border(1.dp, palette.rim, coverShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -474,7 +511,7 @@ fun FullPlayerOverlay(
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = track.artist,
-                                            color = palette.accent,
+                                            color = palette.accentText,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
@@ -493,10 +530,9 @@ fun FullPlayerOverlay(
                                         )
                                     }
                                     IconButton(onClick = { controller.toggleLike(track) }) {
-                                        Icon(
-                                            imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = "Me gusta",
-                                            tint = if (liked) palette.accent else palette.ink2,
+                                        LikeIcon(
+                                            liked = liked,
+                                            tint = if (liked) palette.accentText else palette.ink2,
                                         )
                                     }
                                 }
@@ -517,7 +553,7 @@ fun FullPlayerOverlay(
 
                             if (state.lyricsLoading) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = palette.accent)
+                                    CircularProgressIndicator(color = palette.accentText)
                                 }
                             } else if (state.lyrics.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -549,7 +585,7 @@ fun FullPlayerOverlay(
                                             lineHeight = if (isNow) 28.sp else 23.sp,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(vShape(10.dp))
                                                 .clickable(enabled = line.timeMs >= 0L) {
                                                     controller.seekTo(line.timeMs)
                                                 }
@@ -573,14 +609,14 @@ fun FullPlayerOverlay(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(palette.raised.copy(alpha = 0.72f))
+                                        .clip(vShape(16.dp))
+                                        .background(palette.card(0.72f))
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Equalizer, null, tint = palette.accent)
+                                        Icon(Icons.Rounded.Equalizer, null, tint = palette.accentText)
                                         Spacer(Modifier.width(10.dp))
                                         Column {
                                             val presetDisp = MOBILE_EQ_PRESETS.find { it.name == cfg.eqPreset }?.label(cfg.language)
@@ -604,8 +640,8 @@ fun FullPlayerOverlay(
                                         val active = cfg.eqPreset == preset.name
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (active) palette.accent else palette.raised.copy(alpha = 0.72f))
+                                                .clip(vShape(12.dp))
+                                                .background(if (active) palette.accent else palette.card(0.72f))
                                                 .clickable { controller.applyEqPreset(preset.name) }
                                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                                         ) {
@@ -622,8 +658,8 @@ fun FullPlayerOverlay(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(palette.raised.copy(alpha = 0.65f))
+                                        .clip(vShape(16.dp))
+                                        .background(palette.card(0.65f))
                                         .padding(12.dp),
                                 ) {
                                     for (i in 0 until 5) {
@@ -655,13 +691,13 @@ fun FullPlayerOverlay(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(palette.raised.copy(alpha = 0.65f))
+                                        .clip(vShape(16.dp))
+                                        .background(palette.card(0.65f))
                                         .padding(14.dp),
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(tr("Velocidad", "Speed"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("%.2f×".format(cfg.speed), color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("%.2f×".format(cfg.speed), color = palette.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Slider(
                                         value = cfg.speed,
@@ -671,7 +707,7 @@ fun FullPlayerOverlay(
                                     )
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(tr("Tono (Pitch)", "Pitch"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("%.2f×".format(cfg.pitch), color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("%.2f×".format(cfg.pitch), color = palette.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Slider(
                                         value = cfg.pitch,
@@ -681,19 +717,43 @@ fun FullPlayerOverlay(
                                     )
                                 }
 
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(vShape(16.dp))
+                                        .background(palette.card(0.65f))
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        tr("Parar al terminar la canción", "Stop after this song"),
+                                        color = palette.ink,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = state.stopAfterCurrent,
+                                        onCheckedChange = { controller.toggleStopAfterCurrent() },
+                                        colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+
                                 // Sleep timer
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(palette.raised.copy(alpha = 0.65f))
+                                        .clip(vShape(16.dp))
+                                        .background(palette.card(0.65f))
                                         .padding(14.dp),
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(tr("Temporizador", "Sleep timer"), color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             text = state.sleepRemainingSec?.let { formatMs(it * 1000L) } ?: tr("Apagado", "Off"),
-                                            color = palette.accent,
+                                            color = palette.accentText,
                                             fontSize = 12.sp,
                                         )
                                     }
@@ -702,7 +762,7 @@ fun FullPlayerOverlay(
                                         listOf(null to tr("No", "Off"), 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, lbl) ->
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(vShape(10.dp))
                                                     .background(palette.deep.copy(alpha = 0.7f))
                                                     .clickable { controller.setSleepTimerMinutes(mins) }
                                                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -727,7 +787,7 @@ fun FullPlayerOverlay(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(vShape(12.dp))
                                             .background(if (isCur) palette.accent.copy(alpha = 0.18f) else Color.Transparent)
                                             .clickable { controller.playQueueIndex(idx) }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -738,7 +798,7 @@ fun FullPlayerOverlay(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 item.title,
-                                                color = if (isCur) palette.accent else palette.ink,
+                                                color = if (isCur) palette.accentText else palette.ink,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal,
                                                 maxLines = 1,
@@ -751,6 +811,20 @@ fun FullPlayerOverlay(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                        }
+                                        IconButton(
+                                            onClick = { controller.moveInQueue(idx, idx - 1) },
+                                            enabled = idx > 0,
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.KeyboardArrowUp, tr("Subir", "Move up"), tint = palette.ink3, modifier = Modifier.size(20.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { controller.moveInQueue(idx, idx + 1) },
+                                            enabled = idx < state.queue.lastIndex,
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.KeyboardArrowDown, tr("Bajar", "Move down"), tint = palette.ink3, modifier = Modifier.size(20.dp))
                                         }
                                         if (!isCur) {
                                             IconButton(onClick = { controller.removeFromQueue(idx) }) {
@@ -804,7 +878,7 @@ fun FullPlayerOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Shuffle,
                         contentDescription = "Aleatorio",
-                        tint = if (state.settings.shuffle) palette.accent else palette.ink3,
+                        tint = if (state.settings.shuffle) palette.accentText else palette.ink3,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -816,27 +890,48 @@ fun FullPlayerOverlay(
                         modifier = Modifier.size(34.dp),
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(66.dp)
-                        .clip(CircleShape)
-                        .background(palette.ink)
-                        .clickable { controller.togglePlayPause() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.isLoadingTrack) {
-                        CircularProgressIndicator(
-                            color = palette.deep,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(26.dp),
+                Box(contentAlignment = Alignment.Center) {
+                    if (state.isPlaying && LocalAnimationsEnabled.current) {
+                        val wave = rememberInfiniteTransition(label = "wave")
+                        val w by wave.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing)),
+                            label = "wave_progress",
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play/Pausa",
-                            tint = palette.deep,
-                            modifier = Modifier.size(36.dp),
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .graphicsLayer {
+                                    scaleX = 1f + 0.35f * w
+                                    scaleY = 1f + 0.35f * w
+                                    alpha = 1f - w
+                                }
+                                .border(2.dp, palette.accent, CircleShape),
                         )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(palette.ink)
+                            .clickable { controller.togglePlayPause() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.isLoadingTrack) {
+                            CircularProgressIndicator(
+                                color = palette.deep,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pausa",
+                                tint = palette.deep,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = { controller.nextTrack() }, modifier = Modifier.size(48.dp)) {
@@ -856,7 +951,7 @@ fun FullPlayerOverlay(
                     Icon(
                         imageVector = repIcon,
                         contentDescription = "Repetir",
-                        tint = if (state.settings.repeat != RepeatMode.Off) palette.accent else palette.ink3,
+                        tint = if (state.settings.repeat != RepeatMode.Off) palette.accentText else palette.ink3,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -927,12 +1022,12 @@ private fun SheetActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(vShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = palette.accent, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = palette.accentText, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(14.dp))
         Text(label, color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }
@@ -962,7 +1057,7 @@ fun AddToPlaylistDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(vShape(10.dp))
                                 .background(palette.raised)
                                 .clickable {
                                     onPick(pl.id)
@@ -981,7 +1076,7 @@ fun AddToPlaylistDialog(
         },
         confirmButton = {
             TextButton(onClick = { onDismiss(); onCreateNew() }) {
-                Text(VortexI18n.t("Nueva playlist", "New playlist"), color = palette.accent)
+                Text(VortexI18n.t("Nueva playlist", "New playlist"), color = palette.accentText)
             }
         },
         dismissButton = {

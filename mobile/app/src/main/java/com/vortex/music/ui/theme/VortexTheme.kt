@@ -1,5 +1,17 @@
 package com.vortex.music.ui.theme
 
+import java.io.File
+import coil.compose.AsyncImage
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.SolidColor
+import com.vortex.music.model.CustomStyle
+import com.vortex.music.model.CardStyle
+import com.vortex.music.model.AppStyle
+import com.vortex.music.model.AppSettings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,7 +46,79 @@ data class VortexPalette(
     val auroraA: Color,
     val auroraB: Color,
     val rim: Color,
-)
+    /** Accent for text and icons; darker than [accent] on light looks so it stays readable. */
+    val accentText: Color = accent,
+    val isLight: Boolean = false,
+    val gradient: List<Color> = emptyList(),
+    val cardOpacity: Float = 1f,
+) {
+    /** Card background at the given strength, adjusted by the look's card opacity. */
+    fun card(strength: Float): Color = raised.copy(alpha = (strength * cardOpacity).coerceIn(0f, 1f))
+}
+
+fun paletteFor(settings: AppSettings): VortexPalette = when (settings.style) {
+    AppStyle.Classic -> paletteFor(settings.themeId, settings.themeMode)
+    AppStyle.YellowGlass -> VortexPalette(
+        deep = Color(0xFFFFF4BF),
+        field = Color(0xFFFFF4BF),
+        raised = Color(0xFFFFFFFF),
+        popover = Color(0xEBFFFDF0),
+        ink = Color(0xFF1D1A08),
+        ink2 = Color(0xFF474222),
+        ink3 = Color(0xFF635D38),
+        accent = Color(0xFFFFD400),
+        auroraA = Color(0x66FFFFFF),
+        auroraB = Color(0x4DFFC400),
+        rim = Color(0xF2FFFFFF),
+        accentText = Color(0xFF7A5A00),
+        isLight = true,
+        gradient = listOf(Color(0xFFFFE766), Color(0xFFFFF8CF), Color(0xFFFFFDF0), Color(0xFFFFDD33)),
+    )
+    AppStyle.DarkRed -> VortexPalette(
+        deep = Color(0xFF1A0408),
+        field = Color(0xFF1A0408),
+        raised = Color(0xFF4A0C15),
+        popover = Color(0xF5300810),
+        ink = Color(0xFFFFF1F1),
+        ink2 = Color(0xFFE3BCC0),
+        ink3 = Color(0xFFC79298),
+        accent = Color(0xFFFF3B4E),
+        auroraA = Color(0x52C3101F),
+        auroraB = Color(0x3D8A1F3D),
+        rim = Color(0x47FF6E78),
+        accentText = Color(0xFFFF6B7A),
+        gradient = listOf(Color(0xFF3A070E), Color(0xFF24060B), Color(0xFF120306)),
+    )
+    AppStyle.Custom -> customPalette(settings.custom)
+}
+
+private fun customPalette(c: CustomStyle): VortexPalette {
+    val bg = Color(c.background).copy(alpha = 1f)
+    val accent = Color(c.accent).copy(alpha = 1f)
+    val light = bg.luminance() > 0.4f
+    val raised = lerp(bg, Color.White, if (light) 0.85f else 0.16f)
+    val opacity = when (c.cards) {
+        CardStyle.Glass -> c.cardOpacity.coerceIn(0.1f, 1f)
+        CardStyle.Solid -> 2f
+        CardStyle.Minimal -> 0f
+    }
+    return VortexPalette(
+        deep = bg,
+        field = bg,
+        raised = raised,
+        popover = raised.copy(alpha = 0.96f),
+        ink = if (light) Color(0xFF16141F) else Color(0xFFF5F2FF),
+        ink2 = if (light) Color(0xFF3F3B4F) else Color(0xFFC9C4D9),
+        ink3 = if (light) Color(0xFF66617A) else Color(0xFF9590A8),
+        accent = accent,
+        auroraA = accent.copy(alpha = 0.24f),
+        auroraB = accent.copy(alpha = 0.14f),
+        rim = if (c.cards == CardStyle.Minimal) Color.Transparent else if (light) Color(0x1F000000) else Color(0x22FFFFFF),
+        accentText = if (light) lerp(accent, Color.Black, 0.45f) else accent,
+        isLight = light,
+        cardOpacity = opacity,
+    )
+}
 
 fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
     val isLight = mode == ThemeMode.Light
@@ -59,6 +143,12 @@ fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
         VortexThemeId.Teal -> Color(0xFF2DD4BF)
         VortexThemeId.Cyan -> Color(0xFF38E8FF)
         VortexThemeId.Cobalt -> Color(0xFF5C9EFF)
+        VortexThemeId.Boreal -> Color(0xFF5EEAD4)
+        VortexThemeId.Midnight -> Color(0xFF7AA2FF)
+        VortexThemeId.Cherry -> Color(0xFFFF6B8B)
+        VortexThemeId.Mint -> Color(0xFF86EFAC)
+        VortexThemeId.Sand -> Color(0xFFE9C28A)
+        VortexThemeId.PureBlack -> if (isLight) Color(0xFF6B7280) else Color(0xFFE5E7EB)
     }
     val auroraB = when (id) {
         VortexThemeId.Orchid, VortexThemeId.Plum, VortexThemeId.Rose -> Color(0xFFF472B6)
@@ -67,6 +157,7 @@ fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
         VortexThemeId.Crimson, VortexThemeId.Coral, VortexThemeId.Sunset -> Color(0xFFF97316)
         VortexThemeId.Gold -> Color(0xFFF59E0B)
         VortexThemeId.Cyan -> Color(0xFF0EA5E9)
+        VortexThemeId.PureBlack -> Color(0xFF6B7280)
         else -> Color(0xFF6366F1)
     }
 
@@ -83,6 +174,8 @@ fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
             auroraA = accent.copy(alpha = 0.22f),
             auroraB = auroraB.copy(alpha = 0.16f),
             rim = Color(0x1F140E24),
+            accentText = lerp(accent, Color.Black, 0.4f),
+            isLight = true,
         )
     }
 
@@ -102,6 +195,12 @@ fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
         VortexThemeId.Teal -> Color(0xFF02161A)
         VortexThemeId.Cyan -> Color(0xFF02101C)
         VortexThemeId.Cobalt -> Color(0xFF040D21)
+        VortexThemeId.Boreal -> Color(0xFF05161A)
+        VortexThemeId.Midnight -> Color(0xFF070B18)
+        VortexThemeId.Cherry -> Color(0xFF18070E)
+        VortexThemeId.Mint -> Color(0xFF07150E)
+        VortexThemeId.Sand -> Color(0xFF17120B)
+        VortexThemeId.PureBlack -> Color(0xFF000000)
         else -> Color(0xFF0D0818)
     }
     val raised = when (id) {
@@ -117,6 +216,12 @@ fun paletteFor(id: VortexThemeId, mode: ThemeMode): VortexPalette {
         VortexThemeId.Teal -> Color(0xFF0A2B31)
         VortexThemeId.Cyan -> Color(0xFF0B2336)
         VortexThemeId.Cobalt -> Color(0xFF102042)
+        VortexThemeId.Boreal -> Color(0xFF0E2A2E)
+        VortexThemeId.Midnight -> Color(0xFF111A33)
+        VortexThemeId.Cherry -> Color(0xFF2D0F1B)
+        VortexThemeId.Mint -> Color(0xFF10281B)
+        VortexThemeId.Sand -> Color(0xFF2A2115)
+        VortexThemeId.PureBlack -> Color(0xFF111113)
         else -> Color(0xFF19112B)
     }
 
@@ -145,9 +250,26 @@ fun AuroraBackdrop(
     palette: VortexPalette,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    wallpaperPath: String? = null,
+    wallpaperDim: Float = 0.55f,
+    wallpaperBlur: Float = 0f,
 ) {
+    val base: Brush = if (palette.gradient.isEmpty()) SolidColor(palette.deep) else Brush.verticalGradient(palette.gradient)
+    if (wallpaperPath != null) {
+        Box(modifier = modifier.fillMaxSize().background(base)) {
+            AsyncImage(
+                model = File(wallpaperPath),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                // Blur needs Android 12; older phones show the picture sharp.
+                modifier = Modifier.fillMaxSize().blur(wallpaperBlur.dp),
+            )
+            Box(Modifier.fillMaxSize().background(palette.deep.copy(alpha = wallpaperDim)))
+        }
+        return
+    }
     if (!enabled) {
-        Box(modifier = modifier.fillMaxSize().background(palette.deep))
+        Box(modifier = modifier.fillMaxSize().background(base))
         return
     }
     val transition = rememberInfiniteTransition(label = "vortex_aurora")
@@ -161,7 +283,7 @@ fun AuroraBackdrop(
         label = "aurora_phase",
     )
 
-    Canvas(modifier = modifier.fillMaxSize().background(palette.deep)) {
+    Canvas(modifier = modifier.fillMaxSize().background(base)) {
         val w = size.width
         val h = size.height
         val c1 = Offset(

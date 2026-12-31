@@ -1,5 +1,6 @@
 package com.vortex.music.data
 
+import com.vortex.music.model.BackupFile
 import android.content.Context
 import com.vortex.music.model.PersistedState
 import com.vortex.music.model.ProfileIndex
@@ -18,7 +19,13 @@ class VortexStore(private val context: Context) {
         ignoreUnknownKeys = true
         encodeDefaults = true
         prettyPrint = false
+        // An unknown value (e.g. a newer theme name) falls back to the default instead of failing.
+        coerceInputValues = true
     }
+
+    fun encodeBackup(backup: BackupFile): String = json.encodeToString(backup)
+
+    fun decodeBackup(text: String): BackupFile = json.decodeFromString<BackupFile>(text)
 
     // One lock for every read/write/delete. It is fair, so saves land in the order requested.
     private val lock = Mutex()

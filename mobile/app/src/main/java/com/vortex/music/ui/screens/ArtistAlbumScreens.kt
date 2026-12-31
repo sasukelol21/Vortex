@@ -1,6 +1,8 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,33 +97,10 @@ fun ArtistDetailScreen(
         contentPadding = PaddingValues(bottom = bottomInsetPadding),
     ) {
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(280.dp),
-            ) {
-                val heroUrl = artist.bannerUrl ?: artist.coverUrl
-                if (!heroUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = heroUrl,
-                        contentDescription = artist.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    palette.deep.copy(alpha = 0.58f),
-                                    palette.deep,
-                                )
-                            )
-                        )
-                )
+            val heroUrl = artist.bannerUrl ?: artist.coverUrl
+            // Wide artist pictures are shown whole; a square cover stays square.
+            val wide = heroUrl?.contains("=w1440-h600") == true
+            Column(modifier = Modifier.fillMaxWidth()) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
@@ -131,11 +110,22 @@ fun ArtistDetailScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver", tint = Color.White)
                 }
+                if (!heroUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = heroUrl,
+                        contentDescription = artist.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 12.dp)
+                            .then(if (wide) Modifier.fillMaxWidth().aspectRatio(2.4f) else Modifier.size(200.dp))
+                            .clip(vShape(20.dp))
+                            .background(palette.card(0.6f)),
+                    )
+                }
 
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Text(
                         text = artist.name,
@@ -160,7 +150,7 @@ fun ArtistDetailScreen(
                         item {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(22.dp))
+                                    .clip(vShape(22.dp))
                                     .background(palette.accent)
                                     .clickable(enabled = fullDiscography.isNotEmpty()) {
                                         controller.playFromList(fullDiscography, 0)
@@ -176,8 +166,8 @@ fun ArtistDetailScreen(
                         item {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clip(vShape(22.dp))
+                                    .background(palette.card(0.92f))
                                     .clickable(enabled = fullDiscography.isNotEmpty()) {
                                         controller.playShuffled(fullDiscography)
                                     }
@@ -192,8 +182,8 @@ fun ArtistDetailScreen(
                         item {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clip(vShape(22.dp))
+                                    .background(palette.card(0.92f))
                                     .clickable(enabled = fullDiscography.isNotEmpty()) {
                                         controller.enqueueAll(fullDiscography)
                                     }
@@ -208,8 +198,8 @@ fun ArtistDetailScreen(
                         item {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(palette.raised.copy(alpha = 0.92f))
+                                    .clip(vShape(22.dp))
+                                    .background(palette.card(0.92f))
                                     .clickable(enabled = fullDiscography.isNotEmpty()) {
                                         controller.saveTracksAsPlaylist(artist.name, fullDiscography)
                                     }
@@ -229,7 +219,7 @@ fun ArtistDetailScreen(
         if (state.artistLoading) {
             item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent)
+                    CircularProgressIndicator(color = palette.accentText)
                 }
             }
         }
@@ -253,11 +243,11 @@ fun ArtistDetailScreen(
                     if (artist.tracks.size > 5) {
                         Text(
                             if (showAllPopular) tr("Ver menos", "Show less") else tr("Ver más", "See more"),
-                            color = palette.accent,
+                            color = palette.accentText,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(vShape(10.dp))
                                 .clickable { showAllPopular = !showAllPopular }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
@@ -382,7 +372,7 @@ fun ArtistDetailScreen(
                         if (artist.allTracksLoading) {
                             Spacer(Modifier.width(10.dp))
                             CircularProgressIndicator(
-                                color = palette.accent,
+                                color = palette.accentText,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -394,9 +384,9 @@ fun ArtistDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.raised.copy(alpha = 0.8f))
-                        .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                        .clip(vShape(16.dp))
+                        .background(palette.card(0.8f))
+                        .border(1.dp, palette.rim, vShape(16.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -491,7 +481,7 @@ fun AlbumDetailScreen(
                     item {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(vShape(22.dp))
                                 .background(palette.accent)
                                 .clickable(enabled = album.tracks.isNotEmpty()) {
                                     controller.playFromList(album.tracks, 0)
@@ -507,7 +497,7 @@ fun AlbumDetailScreen(
                     item {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(vShape(22.dp))
                                 .background(palette.raised)
                                 .clickable(enabled = album.tracks.isNotEmpty()) {
                                     controller.playShuffled(album.tracks)
@@ -523,7 +513,7 @@ fun AlbumDetailScreen(
                     item {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
+                                .clip(vShape(22.dp))
                                 .background(palette.raised)
                                 .clickable(enabled = album.tracks.isNotEmpty()) {
                                     controller.saveTracksAsPlaylist(album.title, album.tracks)
@@ -544,7 +534,7 @@ fun AlbumDetailScreen(
         if (state.albumLoading) {
             item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent)
+                    CircularProgressIndicator(color = palette.accentText)
                 }
             }
         }

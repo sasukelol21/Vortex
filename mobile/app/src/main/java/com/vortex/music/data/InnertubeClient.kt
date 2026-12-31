@@ -250,6 +250,11 @@ class InnertubeClient {
         val albums = LinkedHashMap<String, SearchEntity>()
         val playlists = LinkedHashMap<String, SearchEntity>()
         var topEntity: SearchEntity? = null
+        // Who is credited on each result (artist ids and names), to filter artist searches.
+        val credits = HashMap<String, MutableSet<String>>()
+        fun addCredits(videoId: String, sub: JsonElement?) {
+            credits.getOrPut(videoId) { HashSet() }.addAll(creditsOf(sub))
+        }
 
         fun ingestCard(obj: JsonObject) {
             val title = textOf(obj["title"])
@@ -288,6 +293,7 @@ class InnertubeClient {
                 }
             } else if (!videoId.isNullOrBlank() && title.isNotBlank()) {
                 val (artist, album, durMs, artistId) = parseSubtitleMeta(subRuns, obj["subtitle"])
+                addCredits(videoId, obj["subtitle"])
                 songs.putIfAbsent(
                     videoId,
                     TrackItem(
@@ -328,7 +334,10 @@ class InnertubeClient {
 
             if (!videoId.isNullOrBlank()) {
                 val subRuns = runsOf(subCol)
+                val type = subRuns.firstOrNull()?.trim().orEmpty()
+                if (type.equals("Episodio", true) || type.equals("Episode", true)) return
                 val (artist, album, durMs, artistId) = parseSubtitleMeta(subRuns, subCol)
+                addCredits(videoId, subCol)
                 songs.putIfAbsent(
                     videoId,
                     TrackItem(
@@ -386,19 +395,99 @@ class InnertubeClient {
         walk(rootAll)
         walk(rootVideos)
 
+        val searchedArtist = artists.values.firstOrNull { it.title.equals(q, ignoreCase = true) }
+        val byArtist = if (searchedArtist == null) emptyList() else songs.values.filter {
+            isCredited(credits[it.id].orEmpty(), searchedArtist.id, searchedArtist.title)
+        }
+
         SearchBundle(
             topEntity = topEntity ?: artists.values.firstOrNull(),
-            songs = songs.values.toList(),
+            songs = byArtist.ifEmpty { songs.values.toList() },
             artists = artists.values.take(10),
             albums = albums.values.take(10),
             playlists = playlists.values.take(8),
         )
     }
 
+    /** Only used when a profile has no listening history yet. */
     suspend fun fetchDiscoverTracks(): List<TrackItem> = withContext(Dispatchers.IO) {
-        val seeds = listOf("top hits 2025", "jpop hits", "electronic chill")
-        val bundle = search(seeds.first())
-        bundle.songs.take(16)
+        search("top hits").songs.take(20)
+    }
+
+    /**
+     * "Radio" of each seed song (YouTube Music's own similar songs), mixed one from each,
+     * skipping what the listener already has.
+     */
+    suspend fun fetchRecommendations(seeds: List<TrackItem>, known: List<TrackItem>): List<TrackItem> =
+        withContext(Dispatchers.IO) {
+            val radios = coroutineScope {
+                seeds.map { seed ->
+                    async {
+                        val videoId = if (seed.source == TrackSource.YouTube && seed.id.length == 11) {
+                            seed.id
+                        } else {
+                            searchFirstSongFast("${seed.artist} ${seed.title}")?.id
+                        }
+                        if (videoId == null) emptyList() else fetchRadio(videoId)
+                    }
+                }.awaitAll()
+            }
+            fun key(t: TrackItem) = (t.title + "|" + t.artist).lowercase()
+            val knownIds = known.mapTo(HashSet()) { it.id }
+            val seen = known.mapTo(HashSet()) { key(it) }
+            val out = mutableListOf<TrackItem>()
+            var row = 0
+            while (out.size < 40 && radios.any { row < it.size }) {
+                for (radio in radios) {
+                    val t = radio.getOrNull(row) ?: continue
+                    if (t.id !in knownIds && seen.add(key(t))) out.add(t)
+                }
+                row++
+            }
+            out.take(40)
+        }
+
+    private fun fetchRadio(videoId: String): List<TrackItem> {
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("videoId", videoId)
+            put("playlistId", "RDAMVM$videoId")
+            put("isAudioOnly", true)
+        }
+        val out = LinkedHashMap<String, TrackItem>()
+        fun walk(el: JsonElement?) {
+            when (el) {
+                is JsonObject -> {
+                    el["playlistPanelVideoRenderer"]?.jsonObject?.let { item ->
+                        val id = item["videoId"]?.jsonPrimitive?.contentOrNull
+                        val title = textOf(item["title"])
+                        if (!id.isNullOrBlank() && id != videoId && title.isNotBlank()) {
+                            val meta = parseSubtitleMeta(runsOf(item["longBylineText"]), item["longBylineText"])
+                            out.putIfAbsent(
+                                id,
+                                TrackItem(
+                                    id = id,
+                                    title = title,
+                                    artist = meta.artist,
+                                    album = meta.album,
+                                    durationMs = parseDurationMs(textOf(item["lengthText"])),
+                                    source = TrackSource.YouTube,
+                                    coverUrl = item["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
+                                        ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                                        ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                                    artistId = meta.artistId,
+                                )
+                            )
+                        }
+                    }
+                    for (v in el.values) walk(v)
+                }
+                is JsonArray -> for (i in el) walk(i)
+                else -> Unit
+            }
+        }
+        walk(postMusicJson("next", body))
+        return out.values.toList()
     }
 
     suspend fun fetchArtistPage(artistId: String?, fallbackName: String, fallbackCover: String?): ArtistPage =
@@ -406,7 +495,8 @@ class InnertubeClient {
             val bid = if (!artistId.isNullOrBlank() && artistId.startsWith("UC")) {
                 artistId
             } else {
-                search(fallbackName).artists.firstOrNull()?.id
+                val found = search(fallbackName).artists
+                (found.firstOrNull { it.title.equals(fallbackName, ignoreCase = true) } ?: found.firstOrNull())?.id
             }
 
             if (bid.isNullOrBlank()) {
@@ -436,17 +526,27 @@ class InnertubeClient {
             val name = textOf(header?.get("title")).ifBlank { fallbackName }
             val desc = textOf(header?.get("description"))
             val listeners = textOf(header?.get("monthlyListenerCount"))
-            val banner = bestThumb(header?.get("thumbnail")) ?: fallbackCover
+            val squareHeader = bestThumb(header?.get("thumbnail"))
+            // The header picture is wide (2.4:1); asking for a square would cut its sides off.
+            val banner = squareHeader?.replace("=w544-h544", "=w1440-h600") ?: fallbackCover
 
             val tracks = LinkedHashMap<String, TrackItem>()
             val albums = LinkedHashMap<String, SearchEntity>()
             val similarArtists = LinkedHashMap<String, SearchEntity>()
             var songsBrowseId: String? = null
             var songsParams: String? = null
+            val releaseLists = LinkedHashMap<String, Pair<String, String?>>()
 
             fun walk(el: JsonElement?) {
                 when (el) {
                     is JsonObject -> {
+                        el["moreContentButton"]?.jsonObject?.get("buttonRenderer")?.jsonObject
+                            ?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")?.jsonObject?.let { ep ->
+                                val id = ep["browseId"]?.jsonPrimitive?.contentOrNull
+                                val params = ep["params"]?.jsonPrimitive?.contentOrNull
+                                // Albums and singles share the id and differ only in params.
+                                if (id != null && id.startsWith("MPAD")) releaseLists["$id:$params"] = id to params
+                            }
                         // Detect "Songs" shelf "More / See all" endpoint (gives full 100-500+ discography!)
                         el["musicShelfRenderer"]?.jsonObject?.let { shelf ->
                             val ep = shelf["title"]?.jsonObject?.get("runs")?.jsonArray
@@ -535,17 +635,24 @@ class InnertubeClient {
             walk(root)
 
             val initialTracks = tracks.values.toList()
+            val releases = LinkedHashMap<String, SearchEntity>()
+            coroutineScope {
+                releaseLists.values.map { (listId, listParams) ->
+                    async { fetchReleaseList(listId, listParams) }
+                }.awaitAll()
+            }.forEach { list -> list.forEach { releases.putIfAbsent(it.id, it) } }
+            albums.values.forEach { releases.putIfAbsent(it.id, it) }
             ArtistPage(
                 id = bid,
                 name = name,
                 description = desc,
                 monthlyListeners = listeners,
-                coverUrl = fallbackCover ?: banner,
+                coverUrl = fallbackCover ?: squareHeader,
                 bannerUrl = banner,
                 tracks = initialTracks,
                 allTracks = initialTracks,
                 allTracksLoading = true,
-                albums = albums.values.toList(),
+                albums = releases.values.toList(),
                 similarArtists = similarArtists.values.take(18),
                 songsBrowseId = songsBrowseId,
                 songsParams = songsParams,
@@ -598,7 +705,7 @@ class InnertubeClient {
             // 2) Parallel scan of the artist's Albums & Singles (uncovers deep cuts beyond top 100!)
             val albumsJob = async {
                 val sem = Semaphore(6)
-                page.albums.take(24).map { rel ->
+                page.albums.take(120).map { rel ->
                     async {
                         sem.withPermit {
                             fetchAlbumOrPlaylist(rel.id, rel.title, rel.coverUrl).tracks
@@ -615,10 +722,12 @@ class InnertubeClient {
                     put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
                 }
                 val resp = postMusicJson("search", bodySongs)
-                val nameLow = page.name.trim().lowercase()
-                extractTracksFromElement(resp, fallbackArtist = page.name).filter { tr ->
-                    tr.artist.lowercase().contains(nameLow)
+                // Match the whole artist, not a fragment: "Ado" must not accept "Amado".
+                val mine = HashSet<String>()
+                forEachListItem(resp) { videoId, sub ->
+                    if (isCredited(creditsOf(sub), page.id, page.name)) mine.add(videoId)
                 }
+                extractTracksFromElement(resp, fallbackArtist = page.name).filter { it.id in mine }
             }
 
             val officialList = songsJob.await()
@@ -641,6 +750,75 @@ class InnertubeClient {
             }
         }
         result
+    }
+
+    private fun fetchReleaseList(browseId: String, params: String?): List<SearchEntity> {
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        }
+        val out = LinkedHashMap<String, SearchEntity>()
+        fun walk(el: JsonElement?) {
+            when (el) {
+                is JsonObject -> {
+                    el["musicTwoRowItemRenderer"]?.jsonObject?.let { card ->
+                        val id = card["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                            ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                        val title = textOf(card["title"])
+                        if (id != null && id.startsWith("MPRE") && title.isNotBlank()) {
+                            out.putIfAbsent(
+                                id,
+                                SearchEntity(
+                                    id = id,
+                                    title = title,
+                                    subtitle = textOf(card["subtitle"]),
+                                    kind = SearchEntityKind.Album,
+                                    coverUrl = bestThumb(card["thumbnailRenderer"]),
+                                )
+                            )
+                        }
+                    }
+                    for (v in el.values) walk(v)
+                }
+                is JsonArray -> for (i in el) walk(i)
+                else -> Unit
+            }
+        }
+        walk(postMusicJson("browse", body))
+        return out.values.toList()
+    }
+
+    /** Artist ids and names listed in a result's subtitle, lowercased. */
+    private fun creditsOf(sub: JsonElement?): Set<String> {
+        val runs = (sub as? JsonObject)?.get("runs") as? JsonArray ?: return emptySet()
+        val out = HashSet<String>()
+        for (run in runs) {
+            val obj = run as? JsonObject ?: continue
+            obj["text"]?.jsonPrimitive?.contentOrNull?.let { out.add(it.trim().lowercase()) }
+            obj["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull?.let { out.add(it.lowercase()) }
+        }
+        return out
+    }
+
+    private fun isCredited(credits: Set<String>, artistId: String, name: String): Boolean =
+        (artistId.isNotBlank() && artistId.lowercase() in credits) || name.trim().lowercase() in credits
+
+    private fun forEachListItem(el: JsonElement?, action: (String, JsonElement?) -> Unit) {
+        when (el) {
+            is JsonObject -> {
+                el["musicResponsiveListItemRenderer"]?.jsonObject?.let { item ->
+                    val videoId = item["playlistItemData"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                    val sub = item["flexColumns"]?.jsonArray?.getOrNull(1)?.jsonObject
+                        ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject?.get("text")
+                    if (videoId != null) action(videoId, sub)
+                }
+                for (v in el.values) forEachListItem(v, action)
+            }
+            is JsonArray -> for (i in el) forEachListItem(i, action)
+            else -> Unit
+        }
     }
 
     suspend fun fetchAlbumOrPlaylist(browseId: String, fallbackTitle: String, fallbackCover: String?): AlbumPage =

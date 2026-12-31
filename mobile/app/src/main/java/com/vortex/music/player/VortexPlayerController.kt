@@ -1,5 +1,11 @@
 package com.vortex.music.player
 
+import kotlinx.coroutines.withContext
+import java.io.File
+import com.vortex.music.model.BackupProfile
+import com.vortex.music.model.BackupFile
+import com.vortex.music.model.CustomStyle
+import com.vortex.music.model.AppStyle
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -74,6 +80,7 @@ data class VortexUiState(
     val lyricsLoading: Boolean = false,
     val discoverTracks: List<TrackItem> = emptyList(),
     val discoverLoading: Boolean = false,
+    val stopAfterCurrent: Boolean = false,
     val localTracks: List<TrackItem> = emptyList(),
     val likedTracks: List<TrackItem> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
@@ -135,6 +142,7 @@ class VortexPlayerController(private val appContext: Context) {
     val state: StateFlow<VortexUiState> = _state.asStateFlow()
 
     private var controller: MediaController? = null
+    private var discoverJob: Job? = null
     private var playJob: Job? = null
     private var prequeueJob: Job? = null
     private var artistAllSongsJob: Job? = null
@@ -352,9 +360,12 @@ class VortexPlayerController(private val appContext: Context) {
                     queue = if (switching) emptyList() else it.queue,
                     queueIndex = if (switching) -1 else it.queueIndex,
                     isPlaying = if (switching) false else it.isPlaying,
+                    discoverTracks = if (switching) emptyList() else it.discoverTracks,
+                    stopAfterCurrent = false,
                 )
             }
             persistIndexAsync()
+            loadDiscoverIfNeeded(force = switching)
             VortexPlaybackService.applySpeedPitch(loaded.settings.speed, loaded.settings.pitch)
             VortexPlaybackService.applyEqualizer(loaded.settings.eqEnabled, loaded.settings.eqBands)
             showToast(VortexI18n.t("Perfil activo: ${target.name}", "Active profile: ${target.name}"))
@@ -454,11 +465,13 @@ class VortexPlayerController(private val appContext: Context) {
                     history = emptyList(),
                     recentSearches = emptyList(),
                     stats = StatsData(),
+                    discoverTracks = emptyList(),
                 )
             }
         }
         persistIndexAsync()
         scope.launch { store.deleteProfileFile(profileId) }
+        scope.launch(Dispatchers.IO) { deleteWallpapers(profileId, keep = null) }
         showToast(VortexI18n.t("Perfil eliminado", "Profile deleted"))
     }
 
@@ -502,12 +515,205 @@ class VortexPlayerController(private val appContext: Context) {
         }
     }
 
+    /** Recommendations built from what this profile listens to and likes. */
     fun loadDiscoverIfNeeded(force: Boolean = false) {
-        if (!force && _state.value.discoverTracks.isNotEmpty()) return
-        scope.launch {
+        if (!force && (_state.value.discoverTracks.isNotEmpty() || discoverJob?.isActive == true)) return
+        discoverJob?.cancel()
+        discoverJob = scope.launch {
+            val s = _state.value
+            val profileId = s.activeProfileId
             _state.update { it.copy(discoverLoading = true) }
-            val tracks = api.fetchDiscoverTracks()
-            _state.update { it.copy(discoverTracks = tracks, discoverLoading = false) }
+            val liked = s.likedTracks + s.playlists.flatMap { it.tracks }
+            // Recent listening first, plus some favourites; one seed per artist.
+            val seeds = (s.history.take(12) + liked.shuffled().take(8))
+                .filter { it.source != TrackSource.Local }
+                .distinctBy { it.artist.trim().lowercase() }
+                .take(12)
+                .shuffled()
+                .take(5)
+            val known = s.history + liked
+            var tracks = if (seeds.isEmpty()) emptyList() else api.fetchRecommendations(seeds, known)
+            if (tracks.isEmpty()) tracks = api.fetchDiscoverTracks()
+            // Do not show one profile's recommendations in another one.
+            if (_state.value.activeProfileId == profileId) {
+                _state.update {
+                    it.copy(
+                        discoverTracks = if (tracks.isNotEmpty()) tracks else it.discoverTracks,
+                        discoverLoading = false,
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Estilo, fondo y animaciones ----
+
+    private fun updateSettings(persist: Boolean = true, change: (AppSettings) -> AppSettings) {
+        _state.update { it.copy(settings = change(it.settings)) }
+        if (persist) persistAsync()
+    }
+
+    fun setStyle(style: AppStyle) = updateSettings { it.copy(style = style) }
+
+    fun setCustomStyle(custom: CustomStyle, persist: Boolean = true) =
+        updateSettings(persist) { it.copy(style = AppStyle.Custom, custom = custom) }
+
+    fun setWallpaperLook(dim: Float, blur: Float, persist: Boolean = true) =
+        updateSettings(persist) { it.copy(wallpaperDim = dim.coerceIn(0f, 0.9f), wallpaperBlur = blur.coerceIn(0f, 30f)) }
+
+    fun saveSettingsNow() = persistAsync()
+
+    fun toggleAnimations() = updateSettings { it.copy(animationsEnabled = !it.animationsEnabled) }
+
+    fun setWallpaper(uri: Uri) {
+        val profileId = _state.value.activeProfileId ?: return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { copyWallpaper(uri, profileId) }
+            if (saved == null) {
+                showToast(VortexI18n.t("No se pudo usar esa imagen (máximo 20 MB)", "Could not use that image (20 MB max)"))
+            } else if (_state.value.activeProfileId == profileId) {
+                updateSettings { it.copy(wallpaperPath = saved) }
+            }
+        }
+    }
+
+    fun clearWallpaper() {
+        val profileId = _state.value.activeProfileId ?: return
+        updateSettings { it.copy(wallpaperPath = null) }
+        scope.launch(Dispatchers.IO) { deleteWallpapers(profileId, keep = null) }
+    }
+
+    private fun wallpaperPrefix(profileId: String): String =
+        "wallpaper_" + profileId.replace(Regex("[^A-Za-z0-9_-]"), "_") + "_"
+
+    private fun deleteWallpapers(profileId: String, keep: File?) {
+        val prefix = wallpaperPrefix(profileId)
+        appContext.filesDir.listFiles()?.forEach { f ->
+            if (f.name.startsWith(prefix) && f.name != keep?.name) f.delete()
+        }
+    }
+
+    private fun copyWallpaper(uri: Uri, profileId: String): String? {
+        val target = File(appContext.filesDir, wallpaperPrefix(profileId) + System.currentTimeMillis())
+        return try {
+            val input = appContext.contentResolver.openInputStream(uri) ?: return null
+            var total = 0L
+            input.use { src ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > 20L * 1024 * 1024) throw java.io.IOException("too large")
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            deleteWallpapers(profileId, keep = target)
+            target.absolutePath
+        } catch (_: Throwable) {
+            target.delete()
+            null
+        }
+    }
+
+    // ---- Cola ----
+
+    fun moveInQueue(from: Int, to: Int) {
+        val s = _state.value
+        if (from !in s.queue.indices || to !in s.queue.indices || from == to) return
+        val current = s.currentTrack
+        val list = s.queue.toMutableList()
+        val item = list.removeAt(from)
+        list.add(to, item)
+        val newIndex = when {
+            s.queueIndex == from -> to
+            from < s.queueIndex && to >= s.queueIndex -> s.queueIndex - 1
+            from > s.queueIndex && to <= s.queueIndex -> s.queueIndex + 1
+            else -> s.queueIndex
+        }
+        if (current == null) return
+        _state.update { it.copy(queue = list, queueIndex = newIndex) }
+        prequeueNextTrack()
+    }
+
+    fun toggleStopAfterCurrent() {
+        _state.update { it.copy(stopAfterCurrent = !it.stopAfterCurrent) }
+        prequeueNextTrack()
+    }
+
+    // ---- Copia de seguridad ----
+
+    fun exportBackup(uri: Uri) {
+        persistAsync()
+        scope.launch {
+            val s = _state.value
+            val entries = s.profiles.map { p ->
+                val saved = store.loadProfile(p.id, migrateLegacyIfMissing = false)
+                // The wallpaper is a file on this phone, so it is not part of the copy.
+                BackupProfile(p, saved.copy(settings = saved.settings.copy(wallpaperPath = null)))
+            }
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val out = appContext.contentResolver.openOutputStream(uri, "wt")
+                        ?: return@withContext false
+                    out.use { it.write(store.encodeBackup(BackupFile(profiles = entries)).toByteArray(Charsets.UTF_8)) }
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            showToast(
+                if (ok) VortexI18n.t("Copia guardada (${entries.size} perfiles)", "Backup saved (${entries.size} profiles)")
+                else VortexI18n.t("No se pudo guardar la copia", "Could not save the backup")
+            )
+        }
+    }
+
+    /** Adds the profiles in the file as new ones; nothing already on the phone is overwritten. */
+    fun importBackup(uri: Uri) {
+        scope.launch {
+            val backup = withContext(Dispatchers.IO) {
+                try {
+                    val input = appContext.contentResolver.openInputStream(uri)
+                        ?: return@withContext null
+                    val bytes = input.use { src ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = src.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > 20 * 1024 * 1024) return@withContext null
+                        }
+                        out.toByteArray()
+                    }
+                    store.decodeBackup(String(bytes, Charsets.UTF_8))
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (backup == null || backup.app != "vortex" || backup.profiles.isEmpty()) {
+                showToast(VortexI18n.t("Ese archivo no es una copia de Vortex", "That file is not a Vortex backup"))
+                return@launch
+            }
+            val added = backup.profiles.take(20).map { entry ->
+                val profile = entry.profile.copy(id = UUID.randomUUID().toString())
+                val st = entry.state
+                store.saveProfile(
+                    profile.id,
+                    st.copy(
+                        settings = st.settings.copy(wallpaperPath = null),
+                        history = st.history.take(80),
+                        recentSearches = st.recentSearches.take(15),
+                    ),
+                )
+                profile
+            }
+            _state.update { it.copy(profiles = it.profiles + added) }
+            persistIndexAsync()
+            showToast(VortexI18n.t("Recuperados ${added.size} perfiles", "Restored ${added.size} profiles"))
         }
     }
 
@@ -519,6 +725,7 @@ class VortexPlayerController(private val appContext: Context) {
             it.copy(
                 queue = tracks,
                 queueIndex = index,
+                stopAfterCurrent = false,
                 positionMs = 0L,
                 durationMs = tracks[index].durationMs,
             )
@@ -692,8 +899,10 @@ class VortexPlayerController(private val appContext: Context) {
         prequeueJob?.cancel()
         val s = _state.value
         val curId = s.currentTrack?.id ?: return
-        VortexPlaybackService.setRepeatOne(s.settings.repeat == RepeatMode.One)
-        if (s.settings.repeat == RepeatMode.One) {
+        val repeatOne = s.settings.repeat == RepeatMode.One && !s.stopAfterCurrent
+        VortexPlaybackService.setRepeatOne(repeatOne)
+        // Nothing is queued in the player when it has to stop (or repeat) after this song.
+        if (repeatOne || s.stopAfterCurrent) {
             prequeuedNextIndex = -1
             prequeuedTrackId = null
             VortexPlaybackService.setNextMediaItemDirect(null)
@@ -919,6 +1128,11 @@ class VortexPlayerController(private val appContext: Context) {
         if (now - lastTrackEndedAtMs < 900L || _state.value.isLoadingTrack) return
         lastTrackEndedAtMs = now
         val s = _state.value
+        if (s.stopAfterCurrent) {
+            controller?.pause()
+            _state.update { it.copy(isPlaying = false, stopAfterCurrent = false) }
+            return
+        }
         if (s.settings.repeat == RepeatMode.One) {
             seekTo(0L)
             controller?.play()
@@ -1292,7 +1506,7 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     fun setTheme(themeId: VortexThemeId) {
-        _state.update { it.copy(settings = it.settings.copy(themeId = themeId)) }
+        _state.update { it.copy(settings = it.settings.copy(themeId = themeId, style = AppStyle.Classic)) }
         persistAsync()
     }
 

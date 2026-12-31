@@ -1,5 +1,6 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +65,8 @@ fun HomeScreen(
     fun tr(es: String, en: String) = if (isEn) en else es
     val featuredPool = (state.history + state.likedTracks + state.discoverTracks + state.localTracks)
         .distinctBy { it.id }
+    val recommended = state.discoverTracks.ifEmpty { featuredPool }
+    val lastPlayed = state.history.firstOrNull()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -81,7 +84,7 @@ fun HomeScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_vortex_logo),
+                        painter = painterResource(id = R.drawable.vortex_logo_round),
                         contentDescription = "Vortex",
                         modifier = Modifier
                             .size(34.dp)
@@ -138,30 +141,68 @@ fun HomeScreen(
             }
         }
 
+        // Continue listening
+        if (lastPlayed != null && state.currentTrack == null) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .clip(vShape(18.dp))
+                        .background(palette.card(0.72f))
+                        .border(1.dp, palette.rim, vShape(18.dp))
+                        .clickable { controller.playFromList(state.history, 0) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverArt(url = lastPlayed.bestCoverUrl(), palette = palette, size = 60.dp, radius = 12.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr("SEGUIR ESCUCHANDO", "KEEP LISTENING"), color = palette.accentText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(lastPlayed.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(lastPlayed.artist, color = palette.ink3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = tr("Reproducir", "Play"), tint = palette.accentText, modifier = Modifier.size(30.dp))
+                }
+            }
+        }
+
+        if (recommended.isNotEmpty()) {
+            item {
+                Text(
+                    if (state.history.isEmpty()) tr("Para empezar", "To get started") else tr("Recomendado para ti", "Recommended for you"),
+                    color = palette.ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+            }
+        }
+
         // Featured Cover Carousel ("Algo nuevo")
         item {
-            if (featuredPool.isEmpty() && state.discoverLoading) {
+            if (recommended.isEmpty() && state.discoverLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(190.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = palette.accent)
+                    CircularProgressIndicator(color = palette.accentText)
                 }
-            } else if (featuredPool.isNotEmpty()) {
+            } else if (recommended.isNotEmpty()) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    itemsIndexed(featuredPool.take(12)) { idx, track ->
+                    itemsIndexed(recommended.take(12)) { idx, track ->
                         Column(
                             modifier = Modifier
                                 .width(156.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(palette.raised.copy(alpha = 0.65f))
-                                .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
-                                .clickable { controller.playFromList(featuredPool, idx) }
+                                .clip(vShape(18.dp))
+                                .background(palette.card(0.65f))
+                                .border(1.dp, palette.rim, vShape(18.dp))
+                                .clickable { controller.playFromList(recommended, idx) }
                                 .padding(10.dp),
                         ) {
                             Box {
@@ -219,11 +260,11 @@ fun HomeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         MixCard(
                             title = tr("Para ti", "For you"),
-                            subtitle = tr("Basado en tu historial", "Based on your history"),
+                            subtitle = tr("Parecido a lo que escuchas", "Like what you listen to"),
                             badge = "MIX 1",
                             palette = palette,
                             modifier = Modifier.weight(1f),
-                            onClick = { controller.playShuffled(featuredPool) },
+                            onClick = { controller.playShuffled(recommended) },
                         )
                         val topArtist = state.stats.playsByArtist.maxByOrNull { it.value }?.key
                             ?: featuredPool.first().artist
@@ -252,31 +293,31 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(tr("Canciones para ti", "Songs for you"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                if (featuredPool.isNotEmpty()) {
+                if (recommended.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(vShape(14.dp))
                             .background(palette.accent.copy(alpha = 0.2f))
-                            .clickable { controller.playShuffled(featuredPool) }
+                            .clickable { controller.playShuffled(recommended) }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Shuffle, null, tint = palette.accent, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Shuffle, null, tint = palette.accentText, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(tr("Mezclar", "Shuffle"), color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Mezclar", "Shuffle"), color = palette.accentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
-        if (featuredPool.isEmpty() && !state.discoverLoading) {
+        if (recommended.isEmpty() && !state.discoverLoading) {
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.raised.copy(alpha = 0.65f))
+                        .clip(vShape(18.dp))
+                        .background(palette.card(0.65f))
                         .clickable(onClick = onOpenSearch)
                         .padding(20.dp),
                     contentAlignment = Alignment.Center,
@@ -292,12 +333,12 @@ fun HomeScreen(
                 }
             }
         } else {
-            itemsIndexed(featuredPool.take(20)) { idx, track ->
+            itemsIndexed(recommended.take(20)) { idx, track ->
                 TrackRowItem(
                     track = track,
                     palette = palette,
                     isCurrent = state.currentTrack?.id == track.id,
-                    onClick = { controller.playFromList(featuredPool, idx) },
+                    onClick = { controller.playFromList(recommended, idx) },
                     onMoreClick = { onTrackMenu(track) },
                     modifier = Modifier.padding(horizontal = 10.dp),
                 )
@@ -318,16 +359,16 @@ private fun MixCard(
     Box(
         modifier = modifier
             .height(104.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(vShape(18.dp))
             .background(
                 Brush.linearGradient(
                     listOf(
                         palette.accent.copy(alpha = 0.36f),
-                        palette.raised.copy(alpha = 0.92f),
+                        palette.card(0.92f),
                     )
                 )
             )
-            .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+            .border(1.dp, palette.rim, vShape(18.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
     ) {
@@ -337,7 +378,7 @@ private fun MixCard(
         ) {
             Text(
                 text = badge,
-                color = palette.accent,
+                color = palette.accentText,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
             )

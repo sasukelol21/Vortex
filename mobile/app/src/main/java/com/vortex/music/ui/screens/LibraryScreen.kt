@@ -1,5 +1,10 @@
 package com.vortex.music.ui.screens
 
+import com.vortex.music.ui.theme.vShape
+import com.vortex.music.ui.theme.OutfitFamily
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,6 +83,22 @@ fun LibraryScreen(
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreateLocal by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var libraryQuery by remember { mutableStateOf("") }
+    var librarySort by remember { mutableIntStateOf(0) } // 0=recientes, 1=título, 2=artista
+    fun visible(list: List<TrackItem>): List<TrackItem> {
+        val q = libraryQuery.trim()
+        val found = if (q.isEmpty()) list else list.filter {
+            it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
+        }
+        return when (librarySort) {
+            1 -> found.sortedBy { it.title.lowercase() }
+            2 -> found.sortedBy { it.artist.lowercase() }
+            else -> found
+        }
+    }
+    val likedShown = visible(state.likedTracks)
+    val localShown = visible(state.localTracks)
+    val playlistsShown = state.playlists.filter { it.title.contains(libraryQuery.trim(), ignoreCase = true) }
 
     val selectedPlaylist = state.playlists.find { it.id == selectedPlaylistId }
 
@@ -112,13 +133,13 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             CircularProgressIndicator(
-                                color = palette.accent,
+                                color = palette.accentText,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 state.importProgressText ?: tr("Importando…", "Importing…"),
-                                color = palette.accent,
+                                color = palette.accentText,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -135,7 +156,7 @@ fun LibraryScreen(
                         showImportDialog = false
                     },
                 ) {
-                    Text(tr("Importar", "Import"), color = palette.accent, fontWeight = FontWeight.Bold)
+                    Text(tr("Importar", "Import"), color = palette.accentText, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -170,7 +191,7 @@ fun LibraryScreen(
                     showCreateLocal = false
                     onDismissCreateDialogExternal()
                 }) {
-                    Text(tr("Crear", "Create"), color = palette.accent, fontWeight = FontWeight.Bold)
+                    Text(tr("Crear", "Create"), color = palette.accentText, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -225,21 +246,21 @@ fun LibraryScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.raised.copy(alpha = 0.9f))
-                        .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
+                        .clip(vShape(14.dp))
+                        .background(palette.card(0.9f))
+                        .border(1.dp, palette.rim, vShape(14.dp))
                         .clickable { showImportDialog = true }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Download, null, tint = palette.accent, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Download, null, tint = palette.accentText, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(tr("Importar", "Import"), color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(vShape(14.dp))
                         .background(palette.accent)
                         .clickable { showCreateLocal = true }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -259,15 +280,15 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(vShape(14.dp))
                     .background(palette.accent.copy(alpha = 0.20f))
-                    .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .border(1.dp, palette.accent.copy(alpha = 0.45f), vShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 CircularProgressIndicator(
-                    color = palette.accent,
+                    color = palette.accentText,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(16.dp),
                 )
@@ -295,8 +316,8 @@ fun LibraryScreen(
                 val sel = tab == idx
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (sel) palette.accent else palette.raised.copy(alpha = 0.72f))
+                        .clip(vShape(14.dp))
+                        .background(if (sel) palette.accent else palette.card(0.72f))
                         .clickable { tab = idx }
                         .padding(horizontal = 13.dp, vertical = 7.dp),
                 ) {
@@ -305,6 +326,56 @@ fun LibraryScreen(
                         color = if (sel) Color(0xFF0E0818) else palette.ink2,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(vShape(14.dp))
+                    .background(palette.card(0.72f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                if (libraryQuery.isEmpty()) {
+                    Text(tr("Buscar en tu biblioteca", "Search your library"), color = palette.ink3, fontSize = 13.sp)
+                }
+                BasicTextField(
+                    value = libraryQuery,
+                    onValueChange = { libraryQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = palette.ink, fontSize = 13.sp, fontFamily = OutfitFamily),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (tab != 1) {
+                Box(
+                    modifier = Modifier
+                        .clip(vShape(14.dp))
+                        .background(palette.accent.copy(alpha = 0.18f))
+                        .clickable { librarySort = (librarySort + 1) % 3 }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        when (librarySort) {
+                            1 -> "A-Z"
+                            2 -> tr("Artista", "Artist")
+                            else -> tr("Recientes", "Recent")
+                        },
+                        color = palette.accentText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
@@ -328,12 +399,12 @@ fun LibraryScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(state.likedTracks) { idx, tr ->
+                        itemsIndexed(likedShown) { idx, tr ->
                             TrackRowItem(
                                 track = tr,
                                 palette = palette,
                                 isCurrent = state.currentTrack?.id == tr.id,
-                                onClick = { controller.playFromList(state.likedTracks, idx) },
+                                onClick = { controller.playFromList(likedShown, idx) },
                                 onMoreClick = { onTrackMenu(tr, null) },
                                 modifier = Modifier.padding(horizontal = 10.dp),
                             )
@@ -351,14 +422,14 @@ fun LibraryScreen(
                             )
                         }
                     } else {
-                        items(state.playlists) { pl ->
+                        items(playlistsShown) { pl ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(palette.raised.copy(alpha = 0.72f))
-                                    .border(1.dp, palette.rim, RoundedCornerShape(16.dp))
+                                    .clip(vShape(16.dp))
+                                    .background(palette.card(0.72f))
+                                    .border(1.dp, palette.rim, vShape(16.dp))
                                     .clickable { selectedPlaylistId = pl.id }
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +448,7 @@ fun LibraryScreen(
                                 IconButton(onClick = {
                                     if (pl.tracks.isNotEmpty()) controller.playFromList(pl.tracks, 0)
                                 }) {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = palette.accent)
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = palette.accentText)
                                 }
                             }
                         }
@@ -391,8 +462,8 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(18.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.raised.copy(alpha = 0.7f))
+                                    .clip(vShape(18.dp))
+                                    .background(palette.card(0.7f))
                                     .clickable {
                                         onRequestAudioPermission()
                                         controller.refreshLocalMusic()
@@ -400,7 +471,7 @@ fun LibraryScreen(
                                     .padding(22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Icon(Icons.Rounded.Folder, null, tint = palette.accent, modifier = Modifier.size(34.dp))
+                                Icon(Icons.Rounded.Folder, null, tint = palette.accentText, modifier = Modifier.size(34.dp))
                                 Spacer(Modifier.height(10.dp))
                                 Text(tr("Música del teléfono", "On-device music"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(4.dp))
@@ -415,12 +486,12 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(state.localTracks) { idx, tr ->
+                        itemsIndexed(localShown) { idx, tr ->
                             TrackRowItem(
                                 track = tr,
                                 palette = palette,
                                 isCurrent = state.currentTrack?.id == tr.id,
-                                onClick = { controller.playFromList(state.localTracks, idx) },
+                                onClick = { controller.playFromList(localShown, idx) },
                                 onMoreClick = { onTrackMenu(tr, null) },
                                 modifier = Modifier.padding(horizontal = 10.dp),
                             )
@@ -483,7 +554,7 @@ private fun PlaylistDetailView(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(vShape(22.dp))
                             .background(palette.accent)
                             .clickable(enabled = playlist.tracks.isNotEmpty()) {
                                 controller.playFromList(playlist.tracks, 0)
@@ -497,7 +568,7 @@ private fun PlaylistDetailView(
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(vShape(22.dp))
                             .background(palette.raised)
                             .clickable(enabled = playlist.tracks.isNotEmpty()) {
                                 controller.playShuffled(playlist.tracks)
@@ -536,8 +607,8 @@ private fun EmptyLibraryCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(20.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.raised.copy(alpha = 0.65f))
+            .clip(vShape(18.dp))
+            .background(palette.card(0.65f))
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

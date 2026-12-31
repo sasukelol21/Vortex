@@ -14,8 +14,8 @@ android {
         applicationId = "com.vortex.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.2.10"
+        versionCode = 25
+        versionName = "1.3.0"
 
         vectorDrawables {
             useSupportLibrary = true
