@@ -121,7 +121,10 @@ class MainActivity : ComponentActivity() {
         controller = VortexPlayerController.getInstance(applicationContext)
         UpdateCheckJobService.schedule(applicationContext)
         VortexMessagingService.subscribeToUpdates()
-        handleIncomingIntent(intent)
+        // Only on a fresh start: a recreated activity (rotation) or a relaunch from Recents
+        // carries the old intent and must not replay the shared link or import.
+        val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) handleIncomingIntent(intent)
         requestInitialPermissions()
 
         setContent {

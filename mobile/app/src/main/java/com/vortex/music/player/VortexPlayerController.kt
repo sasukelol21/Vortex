@@ -148,6 +148,8 @@ class VortexPlayerController(private val appContext: Context) {
     private var retriedTrackId: String? = null
     private var prequeuedNextIndex: Int = -1
     private var prequeuedTrackId: String? = null
+    // Tracks added with "Play next": they win over shuffle while they sit right after the current one.
+    private val forcedNextIds = mutableSetOf<String>()
     private val spToYtCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     init {
@@ -330,9 +332,12 @@ class VortexPlayerController(private val appContext: Context) {
         if (switching) {
             persistAsync()
             controller?.pause()
+            forcedNextIds.clear()
         }
         scope.launch {
             val loaded = store.loadProfile(profileId, migrateLegacyIfMissing = false)
+            // It may have been deleted while loading.
+            if (_state.value.profiles.none { it.id == profileId }) return@launch
             VortexI18n.current = loaded.settings.language
             _state.update {
                 it.copy(
@@ -429,23 +434,55 @@ class VortexPlayerController(private val appContext: Context) {
     }
 
     fun deleteProfile(profileId: String) {
-        val cur = _state.value.profiles
-        val nextList = cur.filterNot { it.id == profileId }
-        val nextActive = if (_state.value.activeProfileId == profileId) {
-            nextList.firstOrNull()?.id
-        } else {
-            _state.value.activeProfileId
-        }
+        val wasActive = _state.value.activeProfileId == profileId
+        if (wasActive) stopAndClearQueue()
         _state.update {
-            it.copy(
+            val nextList = it.profiles.filterNot { p -> p.id == profileId }
+            val base = it.copy(
                 profiles = nextList,
-                activeProfileId = nextActive,
-                showProfileGate = if (nextList.isEmpty()) true else it.showProfileGate,
+                showProfileGate = it.showProfileGate || wasActive || nextList.isEmpty(),
             )
+            if (!wasActive) {
+                base
+            } else {
+                // Drop the deleted profile's data and leave no active profile, so nothing
+                // can be saved until the user picks one and it is loaded from disk.
+                base.copy(
+                    activeProfileId = null,
+                    likedTracks = emptyList(),
+                    playlists = emptyList(),
+                    history = emptyList(),
+                    recentSearches = emptyList(),
+                    stats = StatsData(),
+                )
+            }
         }
         persistIndexAsync()
         scope.launch { store.deleteProfileFile(profileId) }
         showToast(VortexI18n.t("Perfil eliminado", "Profile deleted"))
+    }
+
+    private fun stopAndClearQueue() {
+        playJob?.cancel()
+        prequeueJob?.cancel()
+        prequeuedNextIndex = -1
+        prequeuedTrackId = null
+        forcedNextIds.clear()
+        unsavedListenedMs = 0L
+        controller?.stop()
+        controller?.clearMediaItems()
+        _state.update {
+            it.copy(
+                queue = emptyList(),
+                queueIndex = -1,
+                isPlaying = false,
+                isLoadingTrack = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                lyrics = emptyList(),
+                lyricsLoading = false,
+            )
+        }
     }
 
     fun openProfileGate() {
@@ -477,6 +514,7 @@ class VortexPlayerController(private val appContext: Context) {
     fun playFromList(tracks: List<TrackItem>, index: Int) {
         if (tracks.isEmpty() || index !in tracks.indices) return
         consecutiveErrors = 0
+        forcedNextIds.clear()
         _state.update {
             it.copy(
                 queue = tracks,
@@ -511,6 +549,7 @@ class VortexPlayerController(private val appContext: Context) {
         }
         val nextList = s.queue.toMutableList()
         nextList.add((s.queueIndex + 1).coerceAtMost(nextList.size), track)
+        forcedNextIds.add(track.id)
         _state.update { it.copy(queue = nextList) }
         prequeueNextTrack()
         showToast(VortexI18n.t("«${track.title}» sonará a continuación", "\"${track.title}\" will play next"))
@@ -633,6 +672,7 @@ class VortexPlayerController(private val appContext: Context) {
     private fun computeNextIndex(s: VortexUiState): Int {
         if (s.queue.isEmpty()) return -1
         return when {
+            s.queue.getOrNull(s.queueIndex + 1)?.id in forcedNextIds -> s.queueIndex + 1
             s.settings.shuffle && s.queue.size > 1 -> {
                 var pick = Random.nextInt(s.queue.size)
                 if (pick == s.queueIndex) pick = (pick + 1) % s.queue.size
@@ -685,6 +725,7 @@ class VortexPlayerController(private val appContext: Context) {
         }
         if (targetIdx !in s.queue.indices) return
         val track = s.queue[targetIdx]
+        forcedNextIds.remove(track.id)
         prequeuedNextIndex = -1
         prequeuedTrackId = null
         consecutiveErrors = 0
@@ -734,6 +775,7 @@ class VortexPlayerController(private val appContext: Context) {
 
     private fun startCurrentTrack(resumeFromMs: Long = 0L) {
         val track = _state.value.currentTrack ?: return
+        forcedNextIds.remove(track.id)
         VortexPlaybackService.acquireTransitionWakeLock()
         playJob?.cancel()
         prequeueJob?.cancel()
@@ -889,6 +931,7 @@ class VortexPlayerController(private val appContext: Context) {
         val s = _state.value
         if (s.queue.isEmpty()) return
         val next = when {
+            s.queue.getOrNull(s.queueIndex + 1)?.id in forcedNextIds -> s.queueIndex + 1
             s.settings.shuffle && s.queue.size > 1 -> {
                 var pick = Random.nextInt(s.queue.size)
                 if (pick == s.queueIndex) pick = (pick + 1) % s.queue.size

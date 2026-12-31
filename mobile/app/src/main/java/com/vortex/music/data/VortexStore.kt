@@ -4,6 +4,8 @@ import android.content.Context
 import com.vortex.music.model.PersistedState
 import com.vortex.music.model.ProfileIndex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -18,54 +20,74 @@ class VortexStore(private val context: Context) {
         prettyPrint = false
     }
 
+    // One lock for every read/write/delete. It is fair, so saves land in the order requested.
+    private val lock = Mutex()
+
+    // Files that are damaged and could not be backed up: never overwrite them.
+    private val protectedFiles = mutableSetOf<String>()
+
+    private suspend fun <T> locked(block: () -> T): T =
+        lock.withLock { withContext(Dispatchers.IO) { block() } }
+
+    /** Keeps a copy of an unreadable file before anything can overwrite it. */
+    private fun preserveDamaged(file: File) {
+        try {
+            file.copyTo(File(file.parentFile, "${file.name}.damaged-${System.currentTimeMillis()}"))
+        } catch (_: Throwable) {
+            protectedFiles.add(file.name)
+        }
+    }
+
     private fun profileFile(profileId: String): File {
         val safe = profileId.replace(Regex("[^A-Za-z0-9_-]"), "_")
         return File(context.filesDir, "vortex_profile_$safe.json")
     }
 
-    suspend fun loadIndex(): ProfileIndex = withContext(Dispatchers.IO) {
+    suspend fun loadIndex(): ProfileIndex = locked {
+        if (!indexFile.exists()) return@locked ProfileIndex()
         try {
-            if (!indexFile.exists()) return@withContext ProfileIndex()
             json.decodeFromString<ProfileIndex>(indexFile.readText(Charsets.UTF_8))
         } catch (_: Throwable) {
+            preserveDamaged(indexFile)
             ProfileIndex()
         }
     }
 
-    suspend fun saveIndex(index: ProfileIndex) = withContext(Dispatchers.IO) {
+    suspend fun saveIndex(index: ProfileIndex) = locked {
         writeAtomic(indexFile, json.encodeToString(index))
     }
 
-    suspend fun loadProfile(profileId: String, migrateLegacyIfMissing: Boolean): PersistedState =
-        withContext(Dispatchers.IO) {
-            try {
-                val f = profileFile(profileId)
-                if (f.exists()) {
-                    return@withContext json.decodeFromString<PersistedState>(f.readText(Charsets.UTF_8))
-                }
-                if (migrateLegacyIfMissing && legacyFile.exists()) {
-                    val migrated = json.decodeFromString<PersistedState>(legacyFile.readText(Charsets.UTF_8))
-                    writeAtomic(f, json.encodeToString(migrated))
-                    return@withContext migrated
-                }
-                PersistedState()
-            } catch (_: Throwable) {
-                PersistedState()
-            }
+    suspend fun loadProfile(profileId: String, migrateLegacyIfMissing: Boolean): PersistedState = locked {
+        val f = profileFile(profileId)
+        val source = when {
+            f.exists() -> f
+            migrateLegacyIfMissing && legacyFile.exists() -> legacyFile
+            else -> return@locked PersistedState()
         }
+        try {
+            val loaded = json.decodeFromString<PersistedState>(source.readText(Charsets.UTF_8))
+            if (source == legacyFile) writeAtomic(f, json.encodeToString(loaded))
+            loaded
+        } catch (_: Throwable) {
+            preserveDamaged(source)
+            PersistedState()
+        }
+    }
 
-    suspend fun saveProfile(profileId: String, state: PersistedState) = withContext(Dispatchers.IO) {
+    suspend fun saveProfile(profileId: String, state: PersistedState) = locked {
         writeAtomic(profileFile(profileId), json.encodeToString(state))
     }
 
-    suspend fun deleteProfileFile(profileId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteProfileFile(profileId: String) = locked {
         try {
             profileFile(profileId).delete()
         } catch (_: Throwable) {
         }
+        Unit
     }
 
     private fun writeAtomic(target: File, content: String) {
+        if (target.name in protectedFiles) return
         try {
             val tmp = File(target.parentFile, "${target.name}.tmp")
             tmp.writeText(content, Charsets.UTF_8)

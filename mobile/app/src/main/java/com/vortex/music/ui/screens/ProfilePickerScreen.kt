@@ -104,8 +104,38 @@ fun ProfilePickerScreen(
     var manageMode by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
+    var deletingProfile by remember { mutableStateOf<UserProfile?>(null) }
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
+
+    deletingProfile?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingProfile = null },
+            containerColor = palette.popover,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink,
+            title = { Text(tr("¿Eliminar «${target.name}»?", "Delete \"${target.name}\"?")) },
+            text = {
+                Text(
+                    tr(
+                        "Se borrarán sus listas, favoritos e historial. No se puede deshacer.",
+                        "Its playlists, favorites and history will be erased. This cannot be undone.",
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingProfile = null
+                    onDeleteProfile(target.id)
+                }) { Text(tr("Eliminar", "Delete"), color = Color(0xFFE11D48)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingProfile = null }) {
+                    Text(tr("Cancelar", "Cancel"), color = palette.ink)
+                }
+            },
+        )
+    }
 
     val modalOpen = showCreate || editingProfile != null
     if (modalOpen) {
@@ -472,7 +502,7 @@ fun ProfilePickerScreen(
                                             .size(28.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFFE11D48))
-                                            .clickable { onDeleteProfile(profile.id) },
+                                            .clickable { deletingProfile = profile },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(Icons.Rounded.Close, tr("Eliminar", "Delete"), tint = Color.White, modifier = Modifier.size(16.dp))
