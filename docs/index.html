@@ -419,6 +419,7 @@
       <nav>
         <a href="#screenshots" data-i18n="nav_screenshots">Capturas</a>
         <a href="#features" data-i18n="nav_features">Funciones</a>
+        <a href="#tempest" data-i18n="nav_tempest">Tempest</a>
         <a href="#themes" data-i18n="nav_themes">Temas</a>
         <a href="#install" data-i18n="nav_install">Instalar</a>
         <a href="#support" data-i18n="nav_support">Soporte</a>
@@ -438,8 +439,11 @@
         ecualizador en tiempo real e importación directa desde Spotify.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.2.9.exe" data-i18n="btn_win">
-          Descargar para Windows (.exe)
+        <a class="btn btn-primary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Tempest-Instalador-1.3.0.exe" data-i18n="btn_tempest">
+          Descargar Vortex Tempest (.exe)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.3.0.exe" data-i18n="btn_win">
+          Windows Clásico (.exe)
         </a>
         <a class="btn btn-secondary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.3.2.apk" data-i18n="btn_android">
           Descargar para Android (.apk)
@@ -503,6 +507,20 @@
           <h3>Vortex Mobile</h3>
           <ul id="list-mobile"></ul>
         </div>
+      </div>
+    </section>
+
+    <section id="tempest" class="section">
+      <h2 class="section-title" data-i18n="tempest_title">Vortex Tempest Edition</h2>
+      <p class="section-sub" data-i18n="tempest_sub">El mismo motor ligero en Rust con una interfaz completamente rediseñada para Windows.</p>
+      <div class="card">
+        <span class="card-badge" data-i18n="tempest_badge">Windows · Nueva edición 1.3.0</span>
+        <h3 data-i18n="tempest_card_h">Nuevo diseño, mismas listas y perfiles</h3>
+        <ul id="list-tempest" style="margin-top: 10px;"></ul>
+        <p style="margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px;">
+          <a class="btn btn-primary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Tempest-Instalador-1.3.0.exe" data-i18n="btn_tempest">Descargar Vortex Tempest (.exe)</a>
+          <a class="btn btn-secondary" href="https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.3.0.exe" data-i18n="btn_win">Windows Clásico (.exe)</a>
+        </p>
       </div>
     </section>
 
@@ -583,12 +601,14 @@
         title: "Vortex — Reproductor de música",
         nav_screenshots: "Capturas",
         nav_features: "Funciones",
+        nav_tempest: "Tempest",
         nav_themes: "Temas",
         nav_install: "Instalar",
         nav_support: "Soporte",
         hero_title: "Tu música, ligera y sin anuncios.",
         hero_sub: "Reproductor nativo para Windows y Android con perfiles, letras sincronizadas, ecualizador en tiempo real e importación directa desde Spotify.",
-        btn_win: "Descargar para Windows (.exe)",
+        btn_tempest: "Descargar Vortex Tempest (.exe)",
+        btn_win: "Windows Clásico (.exe)",
         btn_android: "Descargar para Android (.apk)",
         all_releases: "Ver todas las versiones",
         discord_link: "Discord oficial",
@@ -611,11 +631,21 @@
         ],
         mobile: [
           "App nativa en Kotlin + Jetpack Compose + Media3 (ExoPlayer).",
+          "Descargas sin conexión de canciones y playlists, reproducción continua al cerrar recientes y copia de seguridad.",
           "Perfiles independientes con foto de cantante, playlists, Me gusta, historial y estadísticas.",
-          "Búsqueda y reproducción en YouTube Music, SoundCloud y música local del móvil.",
-          "Reproducción en segundo plano con controles en pantalla de bloqueo y Bluetooth.",
+          "Nuevo diseño con estilos Amarillo cristal, Rojo oscuro y Personalizado, además de fondo con imagen.",
           "Importación de Spotify pegando enlace o desde Compartir → Vortex.",
-          "Letras sincronizadas, música local del móvil y enlaces compartidos vortex://.",
+          "Letras sincronizadas, música local del móvil, enlaces vortex:// y verificador SHA-256.",
+        ],
+        tempest_title: "Vortex Tempest Edition",
+        tempest_sub: "El mismo motor ligero en Rust con una interfaz completamente rediseñada para Windows.",
+        tempest_badge: "Windows · Nueva edición 1.3.0",
+        tempest_card_h: "Nuevo diseño, mismas listas y perfiles",
+        tempest: [
+          "Interfaz renovada con tipografía Outfit, identidad HD y estilos visuales propios de Tempest.",
+          "Páginas rediseñadas de Inicio, Búsqueda, Biblioteca, Artista, Álbum, menús contextuales y Ajustes.",
+          "Se instala encima de Vortex Clásico conservando el 100 % de tus perfiles, playlists y favoritos.",
+          "Actualizador independiente con verificación SHA-256: cada edición actualiza solo su propia rama.",
         ],
         themes_title: "Prueba los temas morados",
         themes_sub: "Toca cualquiera para cambiar el color de esta página en vivo.",
@@ -627,7 +657,7 @@
         install_title: "Cómo instalar",
         install_sub: "Sin cuentas obligatorias ni configuraciones raras.",
         inst_win_h: "En Windows",
-        inst_win_p: "Ejecuta <strong>Vortex-Setup-1.2.9.exe</strong>. Instala en tu carpeta de usuario, crea el acceso directo y queda listo en segundos. Cuando salga una versión nueva, podrás actualizar desde <em>Ajustes → Actualizaciones</em> sin perder tus datos.",
+        inst_win_p: "Elige <strong>Vortex-Tempest-Instalador-1.3.0.exe</strong> (edición Tempest) o <strong>Vortex-Setup-1.3.0.exe</strong> (edición Clásica). Instala en tu carpeta de usuario, crea los accesos directos y conserva tus perfiles, listas y ajustes al actualizar desde <em>Ajustes → Actualizaciones</em>.",
         inst_and_h: "En Android",
         inst_and_p: "Descarga <strong>Vortex-Mobile-1.3.2.apk</strong>, ábrelo desde <em>Descargas</em> y permite instalar apps desde esa fuente. Si salta Play Protect, toca <em>Más detalles → Instalar de todas formas</em>. Las próximas actualizaciones se descargan desde <em>Ajustes</em>.",
         support_title: "Soporte y comunidad",
@@ -644,12 +674,14 @@
         title: "Vortex — Music Player",
         nav_screenshots: "Screenshots",
         nav_features: "Features",
+        nav_tempest: "Tempest",
         nav_themes: "Themes",
         nav_install: "Install",
         nav_support: "Support",
         hero_title: "Your music, lightweight and ad-free.",
         hero_sub: "Native music player for Windows and Android with profiles, synced lyrics, real-time equalizer, and direct Spotify playlist imports.",
-        btn_win: "Download for Windows (.exe)",
+        btn_tempest: "Download Vortex Tempest (.exe)",
+        btn_win: "Windows Classic (.exe)",
         btn_android: "Download for Android (.apk)",
         all_releases: "View all releases",
         discord_link: "Official Discord",
@@ -672,11 +704,21 @@
         ],
         mobile: [
           "Native Android app built with Kotlin, Jetpack Compose, and Media3 (ExoPlayer).",
+          "Offline song & playlist downloads, uninterrupted background playback, and library backup/restore.",
           "Independent profiles with artist avatars, playlists, likes, history, and stats.",
-          "Search and playback across YouTube Music, SoundCloud, and local phone audio.",
-          "Background playback with lock screen, notification, and Bluetooth controls.",
+          "Refreshed design with Crystal Yellow, Dark Red, Custom styles, and custom background image.",
           "Import from Spotify by pasting a link or using Share → Vortex in Spotify.",
-          "Synced lyrics, local phone audio scanner, and vortex:// share links.",
+          "Synced lyrics, local audio scanner, vortex:// share links, and SHA-256 verified updates.",
+        ],
+        tempest_title: "Vortex Tempest Edition",
+        tempest_sub: "The same ultra-light Rust engine with a completely redesigned Windows experience.",
+        tempest_badge: "Windows · New Edition 1.3.0",
+        tempest_card_h: "Fresh look, same playlists and profiles",
+        tempest: [
+          "Redesigned interface powered by Outfit typography, HD branding, and Tempest visual styles.",
+          "Overhauled Home, Search, Library, Artist, Album, Context Menu, and Settings pages.",
+          "Installs seamlessly over Vortex Classic while keeping 100% of your profiles, playlists, and likes.",
+          "Dedicated SHA-256 verified updater: Classic and Tempest each track their own installer.",
         ],
         themes_title: "Try the purple themes",
         themes_sub: "Click any swatch to preview it live on this page.",
@@ -688,7 +730,7 @@
         install_title: "How to install",
         install_sub: "No sign-up required.",
         inst_win_h: "On Windows",
-        inst_win_p: "Run <strong>Vortex-Setup-1.2.9.exe</strong>. It installs to your user folder, creates shortcuts, and is ready in seconds. Future updates install directly from <em>Settings → Updates</em> without losing your data.",
+        inst_win_p: "Choose <strong>Vortex-Tempest-Instalador-1.3.0.exe</strong> (Tempest Edition) or <strong>Vortex-Setup-1.3.0.exe</strong> (Classic Edition). Installs to your user folder, creates shortcuts, and keeps your profiles, playlists, and settings intact when updating from <em>Settings → Updates</em>.",
         inst_and_h: "On Android",
         inst_and_p: "Download <strong>Vortex-Mobile-1.3.2.apk</strong>, open it from <em>Downloads</em>, and allow installing unknown apps. If Play Protect prompts, tap <em>More details → Install anyway</em>. Future updates can be installed from <em>Settings</em>.",
         support_title: "Support & Community",
@@ -747,6 +789,7 @@
       document.getElementById("footer-author").innerHTML = t.footer_author;
       document.getElementById("list-pc").innerHTML = t.pc.map((s) => `<li>${s}</li>`).join("");
       document.getElementById("list-mobile").innerHTML = t.mobile.map((s) => `<li>${s}</li>`).join("");
+      document.getElementById("list-tempest").innerHTML = t.tempest.map((s) => `<li>${s}</li>`).join("");
       renderThemes();
     }
 

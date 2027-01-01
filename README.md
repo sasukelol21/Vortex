@@ -18,9 +18,10 @@
 
 Installers are available under [Releases](https://github.com/sasukelol21/Vortex/releases/latest):
 
-- **Windows (64-bit):** [`Vortex-Setup-1.2.9.exe`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.2.9.exe)
+- **Windows — Vortex Classic (64-bit):** [`Vortex-Setup-1.3.0.exe`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.3.0.exe)
+- **Windows — Vortex Tempest Edition (64-bit):** [`Vortex-Tempest-Instalador-1.3.0.exe`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Tempest-Instalador-1.3.0.exe) *(redesigned Tempest interface — keeps all your profiles and playlists)*
 - **Android (8.0+):** [`Vortex-Mobile-1.3.2.apk`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.3.2.apk)
-- **Optional Styles Pack (PC):** [`styles-pack.json`](https://github.com/sasukelol21/Vortex/releases/latest/download/styles-pack.json) *(installable in 1 click from Settings → Theme)*
+- **Optional Styles Pack (PC Classic):** [`styles-pack.json`](https://github.com/sasukelol21/Vortex/releases/latest/download/styles-pack.json) *(installable in 1 click from Settings → Theme)*
 
 ## Screenshots
 
@@ -55,10 +56,18 @@ Written in 100% pure Rust (`iced`, `wgpu`, `rodio`, `rusqlite`, `lofty`) with it
 - Native Windows SMTC support (works with Wallpaper Engine, media keys, and lock screen), floating queue drawer, and Notch / Dynamic Island mode.
 - 27 color palettes (light and dark), live Spanish/English switcher, optional downloadable Styles Pack (*Liquid Glass*, *Glow*, *Aura*, and *Arcade* modes), built-in 1-click updates with native Windows notifications, and selectable graphics backend (OpenGL, Ultra-light CPU, Vulkan, DX12).
 
+### Vortex Tempest Edition (`desktop/` · `--features tempest`)
+Same ultra-light native Rust audio engine, with a completely redesigned visual identity and its own dedicated installer & updater:
+
+- Modernized UI powered by **Outfit** typography, refreshed HD branding, and custom Tempest visual styles & themes.
+- Redesigned Home, Search, Library, Artist, Album, Queue, Context Menus, and Settings pages.
+- Installs directly over Vortex Classic while preserving 100% of your profiles, likes, playlists, and settings.
+- Independent auto-updater: Classic updates only from Classic installers, and Tempest updates only from Tempest installers (both verified via SHA-256).
+
 ### Android (`mobile/`)
 Written from scratch in Kotlin, Jetpack Compose, and AndroidX Media3 (`ExoPlayer`).
 
-- Gapless background playback with lock screen, notification, and Bluetooth controls (pre-queues next track natively for reliable screen-off playback; swiping the app away from recents stops playback cleanly).
+- Gapless background playback with lock screen, notification, and Bluetooth controls (keeps playing even after swiping away from recent apps, plus offline song & playlist downloads).
 - Independent profiles on startup with artist avatar picker (per-profile playlists, likes, history, stats, and 20 color themes).
 - Fast search across YouTube Music, SoundCloud, and local device music (`MediaStore`), plus full artist pages with complete discographies (>100 tracks), in-artist filter, and similar artists.
 - Fast Spotify playlist imports up to 2,000 tracks (also via *Share → Vortex* inside the Spotify app) and YouTube playlists.
@@ -82,10 +91,19 @@ Requires Rust (MSVC toolchain) and the Windows SDK (`rc.exe`):
 
 ```bash
 cd desktop
-cargo build --release
+cargo build --release                     # Vortex Classic
+cargo build --release --features tempest  # Vortex Tempest Edition
 ```
 
 Output binary: `desktop/target/release/vortex.exe`.
+
+### Vortex Tempest Edition (`desktop/` · `--features tempest`)
+Same ultra-light native Rust audio engine, with a completely redesigned visual identity and its own dedicated installer & updater:
+
+- Modernized UI powered by **Outfit** typography, refreshed HD branding, and custom Tempest visual styles & themes.
+- Redesigned Home, Search, Library, Artist, Album, Queue, Context Menus, and Settings pages.
+- Installs directly over Vortex Classic while preserving 100% of your profiles, likes, playlists, and settings.
+- Independent auto-updater: Classic updates only from Classic installers, and Tempest updates only from Tempest installers (both verified via SHA-256).
 
 ### Android (`mobile/`)
 Requires JDK 17/21 and Android SDK 35:
