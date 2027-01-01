@@ -179,7 +179,10 @@ class VortexChunkedDataSource(
             readLength
         }
 
-        for (attempt in 0 until 2) {
+        // A dropped or empty chunk is requested again; ending here would cut the song short.
+        var failures = 0
+        var emptyChunks = 0
+        while (true) {
             var stream = activeStream
             if (stream == null) {
                 openNextChunk(null)
@@ -190,10 +193,9 @@ class VortexChunkedDataSource(
                 stream.read(buffer, offset, toRead)
             } catch (e: IOException) {
                 closeActiveResponse()
-                if (attempt == 0) {
-                    continue
-                }
-                throw e
+                failures += 1
+                if (failures >= 3) throw e
+                continue
             }
 
             if (n > 0) {
@@ -211,8 +213,12 @@ class VortexChunkedDataSource(
             if (totalLength != C.LENGTH_UNSET.toLong() && currentPos >= totalLength) {
                 return C.RESULT_END_OF_INPUT
             }
+            emptyChunks += 1
+            if (emptyChunks >= 3) {
+                if (totalLength == C.LENGTH_UNSET.toLong()) return C.RESULT_END_OF_INPUT
+                throw IOException("YouTube stream stopped early at $currentPos")
+            }
         }
-        return C.RESULT_END_OF_INPUT
     }
 
     override fun getUri(): Uri? = delegate?.uri ?: currentUri

@@ -35,6 +35,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 data class ResolvedStream(
@@ -967,7 +969,13 @@ class InnertubeClient {
      * 3) IOS 20.10.4 WITHOUT WEB visitorData (passing WEB visitorData to IOS causes 403!)
      * 4) ANDROID_VR -> Piped API fallback
      */
-    suspend fun resolveAudioStream(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
+    // One resolution per song at a time: a second caller waits and reuses the first answer.
+    private val resolveLocks = ConcurrentHashMap<String, Mutex>()
+
+    suspend fun resolveAudioStream(videoId: String): ResolvedStream? =
+        resolveLocks.getOrPut(videoId) { Mutex() }.withLock { resolveAudioStreamNow(videoId) }
+
+    private suspend fun resolveAudioStreamNow(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         streamCache[videoId]?.let { cached ->
             if (cached.expiresAt > now) return@withContext cached.stream

@@ -54,6 +54,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -984,6 +986,9 @@ fun TrackOptionsSheet(
     onGoToArtist: () -> Unit,
     onShare: () -> Unit,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    downloaded: Boolean = false,
+    downloading: Boolean = false,
+    onToggleDownload: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1009,6 +1014,17 @@ fun TrackOptionsSheet(
                 palette,
             ) { onToggleLike(); onDismiss() }
             SheetActionRow(Icons.AutoMirrored.Rounded.PlaylistAdd, VortexI18n.t("Añadir a una playlist…", "Add to playlist…"), palette) { onDismiss(); onAddToPlaylist() }
+            if (onToggleDownload != null) {
+                SheetActionRow(
+                    if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                    when {
+                        downloaded -> VortexI18n.t("Quitar descarga", "Remove download")
+                        downloading -> VortexI18n.t("Descargando… (tocar para cancelar)", "Downloading… (tap to cancel)")
+                        else -> VortexI18n.t("Descargar para sin conexión", "Download for offline")
+                    },
+                    palette,
+                ) { onToggleDownload(); onDismiss() }
+            }
             SheetActionRow(Icons.Rounded.Person, VortexI18n.t("Ir al artista (${track.artist})", "Go to artist (${track.artist})"), palette) { onDismiss(); onGoToArtist() }
             SheetActionRow(Icons.Rounded.Share, VortexI18n.t("Compartir enlace Vortex", "Share Vortex link"), palette) { onShare(); onDismiss() }
             if (onRemoveFromPlaylist != null) {

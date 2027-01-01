@@ -20,6 +20,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
@@ -123,6 +124,29 @@ class VortexPlaybackService : MediaLibraryService() {
         }
 
         /**
+         * Jumps to the already pre-loaded next song, so skipping does not resolve or buffer it again.
+         * Must be called on the main thread; returns false when that song is not ready in the player.
+         */
+        fun advanceToPrequeued(mediaId: String): Boolean {
+            if (Looper.myLooper() != Looper.getMainLooper()) return false
+            val exo = instance?.player ?: return false
+            return try {
+                val next = exo.currentMediaItemIndex + 1
+                if (exo.playbackState == Player.STATE_IDLE || next >= exo.mediaItemCount ||
+                    exo.getMediaItemAt(next).mediaId != mediaId
+                ) {
+                    false
+                } else {
+                    exo.seekTo(next, 0L)
+                    exo.play()
+                    true
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /**
          * Pre-queues the next MediaItem directly inside ExoPlayer's native playlist while the current
          * song is still playing. When the current song ends (even with the screen locked under HyperOS/MIUI),
          * ExoPlayer advances gaplessly inside its native audio thread without ever hitting STATE_ENDED!
@@ -139,6 +163,10 @@ class VortexPlaybackService : MediaLibraryService() {
                     }
                     if (nextItem != null && count > 0) {
                         exo.addMediaItem(nextItem)
+                    }
+                    // Songs already played are not needed in the player's list.
+                    if (curIdx > 0) {
+                        exo.removeMediaItems(0, curIdx)
                     }
                 } catch (_: Throwable) {
                 }
@@ -204,7 +232,11 @@ class VortexPlaybackService : MediaLibraryService() {
             .build()
 
         val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    // Keep retrying through short signal drops instead of failing the song.
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+            )
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -233,6 +265,9 @@ class VortexPlaybackService : MediaLibraryService() {
                 }
             }
         })
+
+        // Buffer the first seconds of the next song ahead of time.
+        exo.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(10_000_000L))
 
         player = exo
 

@@ -8,6 +8,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +79,7 @@ fun LibraryScreen(
     onDismissCreateDialogExternal: () -> Unit,
     bottomInsetPadding: Dp,
 ) {
-    var tab by remember { mutableIntStateOf(0) } // 0=Me gusta, 1=Playlists, 2=Local
+    var tab by remember { mutableIntStateOf(0) } // 0=Me gusta, 1=Playlists, 2=Local, 3=Descargas
     val isEn = state.settings.language == AppLanguage.En
     fun tr(es: String, en: String) = if (isEn) en else es
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -98,6 +100,7 @@ fun LibraryScreen(
     }
     val likedShown = visible(state.likedTracks)
     val localShown = visible(state.localTracks)
+    val downloadedShown = visible(state.downloadedTracks)
     val playlistsShown = state.playlists.filter { it.title.contains(libraryQuery.trim(), ignoreCase = true) }
 
     val selectedPlaylist = state.playlists.find { it.id == selectedPlaylistId }
@@ -305,6 +308,7 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -312,6 +316,7 @@ fun LibraryScreen(
                 "${tr("Me gusta", "Liked")} (${state.likedTracks.size})",
                 "Playlists (${state.playlists.size})",
                 "Local (${state.localTracks.size})",
+                "${tr("Descargas", "Downloads")} (${state.downloadedTracks.size})",
             ).forEachIndexed { idx, lbl ->
                 val sel = tab == idx
                 Box(
@@ -383,6 +388,35 @@ fun LibraryScreen(
 
         Spacer(Modifier.height(8.dp))
 
+        if (state.downloadingIds.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(vShape(14.dp))
+                    .background(palette.accent.copy(alpha = 0.20f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(color = palette.accentText, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Text(
+                    tr("Descargando ${state.downloadingIds.size}… deja Vortex abierta", "Downloading ${state.downloadingIds.size}… keep Vortex open"),
+                    color = palette.ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    tr("Cancelar", "Cancel"),
+                    color = palette.accentText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { controller.cancelDownloads() },
+                )
+            }
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomInsetPadding),
@@ -399,6 +433,11 @@ fun LibraryScreen(
                             )
                         }
                     } else {
+                        item {
+                            DownloadAllPill(tr("Descargar todas", "Download all"), palette, Modifier.padding(horizontal = 16.dp)) {
+                                controller.downloadTracks(likedShown)
+                            }
+                        }
                         itemsIndexed(likedShown) { idx, tr ->
                             TrackRowItem(
                                 track = tr,
@@ -455,7 +494,7 @@ fun LibraryScreen(
                     }
                 }
 
-                else -> {
+                2 -> {
                     if (state.localTracks.isEmpty()) {
                         item {
                             Column(
@@ -498,8 +537,50 @@ fun LibraryScreen(
                         }
                     }
                 }
+
+                else -> {
+                    if (state.downloadedTracks.isEmpty()) {
+                        item {
+                            EmptyLibraryCard(
+                                icon = Icons.Rounded.Download,
+                                text = tr(
+                                    "Descarga canciones desde su menú ⋮ y escúchalas sin conexión",
+                                    "Download songs from their ⋮ menu and play them offline",
+                                ),
+                                palette = palette,
+                            )
+                        }
+                    } else {
+                        itemsIndexed(downloadedShown) { idx, tr ->
+                            TrackRowItem(
+                                track = tr,
+                                palette = palette,
+                                isCurrent = state.currentTrack?.id == tr.id,
+                                onClick = { controller.playFromList(downloadedShown, idx) },
+                                onMoreClick = { onTrackMenu(tr, null) },
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadAllPill(label: String, palette: VortexPalette, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier = modifier
+            .clip(vShape(14.dp))
+            .background(palette.card(0.72f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Download, null, tint = palette.accentText, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -579,6 +660,12 @@ private fun PlaylistDetailView(
                         Icon(Icons.Rounded.Shuffle, null, tint = palette.ink)
                         Spacer(Modifier.width(6.dp))
                         Text(tr("Aleatorio", "Shuffle"), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                    }
+                }
+                if (playlist.tracks.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    DownloadAllPill(tr("Descargar playlist", "Download playlist"), palette) {
+                        controller.downloadTracks(playlist.tracks)
                     }
                 }
                 Spacer(Modifier.height(16.dp))

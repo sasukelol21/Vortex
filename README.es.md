@@ -19,7 +19,7 @@
 Los instaladores están en la sección de [Releases](https://github.com/sasukelol21/Vortex/releases/latest):
 
 - **Windows (64-bit):** [`Vortex-Setup-1.2.9.exe`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Setup-1.2.9.exe)
-- **Android (8.0+):** [`Vortex-Mobile-1.3.1.apk`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.3.1.apk)
+- **Android (8.0+):** [`Vortex-Mobile-1.3.2.apk`](https://github.com/sasukelol21/Vortex/releases/latest/download/Vortex-Mobile-1.3.2.apk)
 - **Pack de Estilos opcional (PC):** [`styles-pack.json`](https://github.com/sasukelol21/Vortex/releases/latest/download/styles-pack.json) *(se instala en 1 clic desde Ajustes → Tema)*
 
 ## Capturas

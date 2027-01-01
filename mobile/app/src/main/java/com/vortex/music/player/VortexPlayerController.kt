@@ -18,6 +18,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.vortex.music.BuildConfig
 import com.vortex.music.data.AppUpdater
+import com.vortex.music.data.DownloadStore
 import com.vortex.music.data.InnertubeClient
 import com.vortex.music.data.LocalMusicScanner
 import com.vortex.music.data.ResumeState
@@ -54,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +90,8 @@ data class VortexUiState(
     val stopAfterCurrent: Boolean = false,
     val localTracks: List<TrackItem> = emptyList(),
     val likedTracks: List<TrackItem> = emptyList(),
+    val downloadedTracks: List<TrackItem> = emptyList(),
+    val downloadingIds: Set<String> = emptySet(),
     val playlists: List<Playlist> = emptyList(),
     val history: List<TrackItem> = emptyList(),
     val recentSearches: List<String> = emptyList(),
@@ -116,6 +120,8 @@ data class VortexUiState(
         get() = profiles.find { it.id == activeProfileId }
 
     fun isLiked(trackId: String): Boolean = likedTracks.any { it.id == trackId }
+
+    fun isDownloaded(trackId: String): Boolean = downloadedTracks.any { it.id == trackId }
 }
 
 class VortexPlayerController(private val appContext: Context) {
@@ -138,6 +144,9 @@ class VortexPlayerController(private val appContext: Context) {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
     private val store = VortexStore(appContext)
+    private val downloads = DownloadStore(appContext)
+    private val downloadQueue = Channel<TrackItem>(Channel.UNLIMITED)
+    private var downloadFailures = 0
     private val api = InnertubeClient()
     private val sc = SoundCloudClient()
     private val updater = AppUpdater()
@@ -188,6 +197,7 @@ class VortexPlayerController(private val appContext: Context) {
                 PersistedState()
             }
             VortexI18n.current = saved.settings.language
+            val offline = downloads.load()
             _state.update {
                 it.copy(
                     profiles = idx.profiles,
@@ -196,6 +206,7 @@ class VortexPlayerController(private val appContext: Context) {
                     showProfileGate = idx.askOnLaunch || idx.profiles.isEmpty(),
                     settings = saved.settings,
                     likedTracks = saved.likedTracks,
+                    downloadedTracks = offline,
                     playlists = saved.playlists,
                     history = saved.history,
                     recentSearches = saved.recentSearches,
@@ -214,6 +225,91 @@ class VortexPlayerController(private val appContext: Context) {
             AppUpdater.cleanupUpdateCache(appContext)
             checkForUpdates(silent = true)
         }
+    }
+
+    init {
+        scope.launch { runDownloads() }
+    }
+
+    /** Saves songs for offline listening, one at a time. */
+    fun downloadTracks(tracks: List<TrackItem>) {
+        val s = _state.value
+        val pending = tracks.distinctBy { it.id }.filter {
+            it.source != TrackSource.Local && it.id !in s.downloadingIds && !s.isDownloaded(it.id)
+        }
+        if (pending.isEmpty()) {
+            showToast(VortexI18n.t("Ya están descargadas", "Already downloaded"))
+            return
+        }
+        _state.update { it.copy(downloadingIds = it.downloadingIds + pending.map { t -> t.id }) }
+        showToast(VortexI18n.t("Descargando… deja Vortex abierta", "Downloading… keep Vortex open"))
+        pending.forEach { downloadQueue.trySend(it) }
+    }
+
+    fun cancelDownloads() {
+        _state.update { it.copy(downloadingIds = emptySet()) }
+    }
+
+    fun removeDownload(track: TrackItem) {
+        _state.update { s ->
+            s.copy(
+                downloadedTracks = s.downloadedTracks.filterNot { it.id == track.id },
+                downloadingIds = s.downloadingIds - track.id,
+            )
+        }
+        scope.launch {
+            downloads.delete(track.id)
+            downloads.saveIndex(_state.value.downloadedTracks)
+        }
+    }
+
+    private suspend fun runDownloads() {
+        for (track in downloadQueue) {
+            // Removed from the set means it was cancelled while waiting.
+            if (track.id !in _state.value.downloadingIds) continue
+            startupLoaded.await()
+            val ok = downloadOne(track) || downloadOne(track)
+            val wanted = track.id in _state.value.downloadingIds
+            if (ok && wanted) {
+                _state.update { s ->
+                    s.copy(downloadedTracks = listOf(track) + s.downloadedTracks.filterNot { it.id == track.id })
+                }
+                downloads.saveIndex(_state.value.downloadedTracks)
+            } else if (ok) {
+                downloads.delete(track.id)
+            } else if (wanted) {
+                downloadFailures += 1
+            }
+            _state.update { it.copy(downloadingIds = it.downloadingIds - track.id) }
+            if (_state.value.downloadingIds.isEmpty()) {
+                showToast(
+                    if (downloadFailures == 0) VortexI18n.t("Descargas terminadas", "Downloads finished")
+                    else VortexI18n.t("No se pudieron descargar $downloadFailures", "$downloadFailures downloads failed")
+                )
+                downloadFailures = 0
+            }
+        }
+    }
+
+    private suspend fun downloadOne(track: TrackItem): Boolean = try {
+        val remote = resolveRemote(track)
+        if (remote == null) {
+            false
+        } else {
+            val url = remote.uri.toString()
+            downloads.download(
+                trackId = track.id,
+                url = url,
+                userAgent = VortexPlaybackService.userAgentFor(remote.uri),
+                isHls = remote.mimeType == MimeTypes.APPLICATION_M3U8 || url.contains(".m3u8"),
+            )
+            true
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        if (!track.id.startsWith("sc:")) api.invalidateStreamCache(spToYtCache[track.id] ?: track.id)
+        false
     }
 
     private suspend fun connectMediaSession() {
@@ -258,7 +354,7 @@ class VortexPlayerController(private val appContext: Context) {
                     val resumePos = (ctrl.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs).coerceAtLeast(0L)
                     // Mid-song recovery: NEVER skip to the next song on a transient chunk/stream error!
                     // Instead, invalidate the cached URL, re-resolve a fresh stream for the SAME song, and resume at resumePos!
-                    if (curTrack != null && retrySameTrack(curTrack, resumePos)) return
+                    if (curTrack != null && retrySameTrack(curTrack, resumePos, if (resumePos > 5_000L) 6 else 3)) return
                     _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                     if (resumePos > 10_000L) {
                         // Stay on this song; pressing play carries on from here.
@@ -285,18 +381,19 @@ class VortexPlayerController(private val appContext: Context) {
         }
     }
 
-    /** Up to three fresh attempts on the same song, with a growing pause between them. */
-    private fun retrySameTrack(track: TrackItem, resumePos: Long): Boolean {
+    /** Fresh attempts on the same song, with a growing pause so a short signal drop can pass. */
+    private fun retrySameTrack(track: TrackItem, resumePos: Long, maxAttempts: Int = 3): Boolean {
         val now = System.currentTimeMillis()
         if (retriedTrackId != track.id || now - lastRetryAtMs > 60_000L) retryCount = 0
-        if (retryCount >= 3) return false
+        if (retryCount >= maxAttempts) return false
         retriedTrackId = track.id
         lastRetryAtMs = now
-        val wait = retryCount * 2_000L
+        val wait = longArrayOf(0L, 2_000L, 4_000L, 8_000L, 12_000L, 16_000L)[retryCount.coerceAtMost(5)]
         retryCount += 1
         val ytId = if (track.id.startsWith("sp:")) spToYtCache[track.id] else track.id
         if (!ytId.isNullOrBlank()) api.invalidateStreamCache(ytId)
         VortexPlaybackService.acquireTransitionWakeLock()
+        bufferingSinceMs = 0L
         retryJob?.cancel()
         retryJob = scope.launch {
             delay(wait)
@@ -935,15 +1032,14 @@ class VortexPlayerController(private val appContext: Context) {
         prequeueNextTrack()
     }
 
-    private suspend fun buildPlayableMediaItem(track: TrackItem): Pair<MediaItem, Long?>? {
+    private class RemoteAudio(val uri: Uri, val mimeType: String?, val durationMs: Long?)
+
+    private suspend fun resolveRemote(track: TrackItem): RemoteAudio? {
         val mediaUri: Uri
         var mimeType: String? = null
         var resolvedDur: Long? = null
 
         when {
-            track.source == TrackSource.Local && !track.localUri.isNullOrBlank() -> {
-                mediaUri = Uri.parse(track.localUri)
-            }
             track.source == TrackSource.SoundCloud -> {
                 val scStream = sc.resolveAudioStream(track.id)
                 if (scStream != null) {
@@ -984,6 +1080,22 @@ class VortexPlayerController(private val appContext: Context) {
                 }
             }
         }
+
+        return RemoteAudio(mediaUri, mimeType, resolvedDur)
+    }
+
+    private suspend fun buildPlayableMediaItem(track: TrackItem): Pair<MediaItem, Long?>? {
+        // A downloaded copy wins: it starts at once and needs no connection.
+        val saved = downloads.localFile(track.id)
+        val audio = when {
+            saved != null -> RemoteAudio(Uri.fromFile(saved), null, null)
+            track.source == TrackSource.Local && !track.localUri.isNullOrBlank() ->
+                RemoteAudio(Uri.parse(track.localUri), null, null)
+            else -> resolveRemote(track) ?: return null
+        }
+        val mediaUri = audio.uri
+        val mimeType = audio.mimeType
+        val resolvedDur = audio.durationMs
 
         val meta = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -1044,13 +1156,33 @@ class VortexPlayerController(private val appContext: Context) {
             VortexPlaybackService.setNextMediaItemDirect(null)
             return
         }
+        // Until the new one is ready, whatever was queued before must not be used.
+        prequeuedNextIndex = -1
+        prequeuedTrackId = null
         prequeueJob = scope.launch {
-            val built = buildPlayableMediaItem(nextTrack) ?: return@launch
+            var built: Pair<MediaItem, Long?>? = null
+            for (wait in longArrayOf(0L, 3_000L, 10_000L)) {
+                delay(wait)
+                built = buildOrNull(nextTrack)
+                if (built != null) break
+            }
+            val ready = built ?: return@launch
             if (_state.value.currentTrack?.id != curId) return@launch
             prequeuedNextIndex = nextIdx
             prequeuedTrackId = nextTrack.id
-            VortexPlaybackService.setNextMediaItemDirect(built.first)
+            VortexPlaybackService.setNextMediaItemDirect(ready.first)
+            // Also fetch the address of the one after, for quick double skips.
+            val now = _state.value
+            if (!now.settings.shuffle) now.queue.getOrNull(nextIdx + 1)?.let { buildOrNull(it) }
         }
+    }
+
+    private suspend fun buildOrNull(track: TrackItem): Pair<MediaItem, Long?>? = try {
+        buildPlayableMediaItem(track)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
     }
 
     private fun onNativeAutoTransition(mediaId: String) {
@@ -1177,11 +1309,21 @@ class VortexPlayerController(private val appContext: Context) {
                 return@launch
             }
 
-            val built = buildPlayableMediaItem(track)
+            val built = buildOrNull(track)
             if (built == null) {
+                if (track.source != TrackSource.Local &&
+                    retrySameTrack(track, resumeFromMs, if (resumeFromMs > 5_000L) 6 else 2)
+                ) return@launch
                 VortexPlaybackService.releaseTransitionWakeLock()
                 _state.update { it.copy(isLoadingTrack = false, isPlaying = false) }
                 showToast(VortexI18n.t("No se encontró flujo de audio para «${track.title}»", "No audio stream found for \"${track.title}\""))
+                // Do not leave the music stopped because one song is unavailable.
+                consecutiveErrors += 1
+                if (resumeFromMs <= 5_000L && consecutiveErrors <= 2 && _state.value.queue.size > 1) {
+                    nextTrack()
+                } else {
+                    consecutiveErrors = 0
+                }
                 return@launch
             }
             val (item, resolvedDur) = built
@@ -1300,16 +1442,22 @@ class VortexPlayerController(private val appContext: Context) {
     fun nextTrack() {
         val s = _state.value
         if (s.queue.isEmpty()) return
-        val next = when {
-            s.queue.getOrNull(s.queueIndex + 1)?.id in forcedNextIds -> s.queueIndex + 1
-            s.settings.shuffle && s.queue.size > 1 -> {
-                var pick = Random.nextInt(s.queue.size)
-                if (pick == s.queueIndex) pick = (pick + 1) % s.queue.size
-                pick
-            }
-            s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
-            s.settings.repeat == RepeatMode.All -> 0
-            else -> -1
+        val preparedId = prequeuedTrackId
+        val prepared = prequeuedNextIndex.takeIf {
+            it != s.queueIndex && preparedId != null && s.queue.getOrNull(it)?.id == preparedId
+        }
+        // With shuffle on, go to the song that was already picked and pre-loaded.
+        val forced = s.queue.getOrNull(s.queueIndex + 1)?.id in forcedNextIds
+        val next = if (!forced && s.settings.shuffle && prepared != null) prepared else computeNextIndex(s)
+        if (prepared != null && preparedId != null && next == prepared &&
+            VortexPlaybackService.advanceToPrequeued(preparedId)
+        ) {
+            playJob?.cancel()
+            retryJob?.cancel()
+            retriedTrackId = null
+            bufferingSinceMs = 0L
+            onNativeAutoTransition(preparedId)
+            return
         }
         if (next >= 0) {
             _state.update { it.copy(queueIndex = next) }

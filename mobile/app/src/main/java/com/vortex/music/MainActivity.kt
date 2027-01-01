@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vortex.music.data.UpdateCheckJobService
 import com.vortex.music.data.VortexMessagingService
+import com.vortex.music.model.TrackSource
 import com.vortex.music.model.AppLanguage
 import com.vortex.music.model.ShareLinkCodec
 import com.vortex.music.model.ThemeMode
@@ -502,6 +503,17 @@ private fun VortexMobileRoot(
                     onPlayNext = { controller.playNext(track) },
                     onEnqueue = { controller.enqueue(track) },
                     onToggleLike = { controller.toggleLike(track) },
+                    downloaded = state.isDownloaded(track.id),
+                    downloading = track.id in state.downloadingIds,
+                    onToggleDownload = if (track.source == TrackSource.Local) null else {
+                        {
+                            if (state.isDownloaded(track.id) || track.id in state.downloadingIds) {
+                                controller.removeDownload(track)
+                            } else {
+                                controller.downloadTracks(listOf(track))
+                            }
+                        }
+                    },
                     onAddToPlaylist = { playlistPickerTrack = track },
                     onGoToArtist = {
                         controller.openArtist(track.artistId, track.artist, track.bestCoverUrl())
