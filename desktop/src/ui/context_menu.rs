@@ -4,7 +4,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use crate::app::{Message, TrackMenuSub, VortexApp};
+use crate::app::{Message, PlaylistAction, TrackMenuSub, VortexApp};
 use crate::theme::Palette;
 use crate::ui::{
     accent_button_style, cover_box, icons, panel_rim, popover_bg, subtle_button_style,
@@ -622,6 +622,143 @@ pub fn track_context_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element
             .height(Length::Fill),
         app.menu_anim,
         if flipped_up { 8.0 } else { -8.0 },
+    )
+    .into()
+}
+
+/// Right-click menu of a playlist: play, queue, offline download and delete.
+pub fn playlist_menu_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
+    let Some(menu) = app.playlist_menu.as_ref() else {
+        return Space::new(0, 0).into();
+    };
+    let danger_color = Color::from_rgb(0.85, 0.22, 0.28);
+    let item = |icon: Element<'a, Message>, label: String, danger: bool, msg: Option<Message>| -> Element<'a, Message> {
+        let enabled = msg.is_some();
+        let fg = if !enabled {
+            p.ink3
+        } else if danger {
+            danger_color
+        } else {
+            p.ink
+        };
+        let content = row![icon, txt_med(label).size(13).color(fg)]
+            .align_y(Alignment::Center)
+            .spacing(10);
+        let mut b = button(content)
+            .width(Length::Fill)
+            .padding([9, 12])
+            .style(move |_, status| button::Style {
+                background: matches!(status, button::Status::Hovered)
+                    .then(|| Background::Color(Color { a: 0.10, ..p.ink })),
+                text_color: fg,
+                border: Border { radius: 12.0.into(), ..Default::default() },
+                ..Default::default()
+            });
+        if let Some(msg) = msg {
+            b = b.on_press(msg);
+        }
+        b.into()
+    };
+    let act = |a: PlaylistAction| Some(Message::PlaylistMenuAction(a));
+    let has = !menu.tracks.is_empty();
+    let songs = menu
+        .tracks
+        .iter()
+        .filter(|t| t.source != crate::api::TrackSource::Local)
+        .count();
+    let saved = menu
+        .tracks
+        .iter()
+        .filter(|t| t.source != crate::api::TrackSource::Local && app.is_track_offline(t))
+        .count();
+
+    let subtitle = if menu.loading {
+        "Cargando…".to_string()
+    } else if saved > 0 {
+        format!("{} canciones · {saved} sin conexión", menu.tracks.len())
+    } else {
+        format!("{} canciones", menu.tracks.len())
+    };
+    let mut body = column![
+        column![
+            txt_bold(menu.title.clone())
+                .size(14)
+                .color(p.ink)
+                .wrapping(iced::widget::text::Wrapping::None),
+            txt(subtitle).size(11.5).color(p.ink3),
+        ]
+        .spacing(2)
+        .padding([6, 12])
+        .width(Length::Fill),
+        item(icons::play(13.0, p.ink2).into(), "Reproducir".into(), false, act(PlaylistAction::Play).filter(|_| has)),
+        item(icons::play_next(14.0, p.ink2).into(), "Aleatorio".into(), false, act(PlaylistAction::Shuffle).filter(|_| has)),
+        item(icons::queue(14.0, p.ink2).into(), "Añadir a la cola".into(), false, act(PlaylistAction::Enqueue).filter(|_| has)),
+        item(icons::playlists(14.0, p.ink2).into(), "Abrir".into(), false, act(PlaylistAction::Open)),
+    ]
+    .spacing(1);
+
+    if saved < songs {
+        let label = if saved > 0 {
+            format!("Descargar las que faltan ({})", songs - saved)
+        } else {
+            "Descargar para sin conexión".to_string()
+        };
+        body = body.push(item(icons::plus(14.0, p.ink2).into(), label, false, act(PlaylistAction::Download)));
+    }
+    if saved > 0 {
+        body = body.push(item(
+            icons::trash(13.0, p.ink2).into(),
+            "Quitar descargas".into(),
+            false,
+            act(PlaylistAction::RemoveDownload),
+        ));
+    }
+    if menu.id != "liked" {
+        let (label, action) = if menu.confirm_delete {
+            ("¿Seguro? Pulsa para eliminar", PlaylistAction::Delete)
+        } else {
+            ("Eliminar playlist", PlaylistAction::AskDelete)
+        };
+        body = body.push(item(icons::trash(13.0, danger_color).into(), label.into(), true, act(action)));
+    }
+
+    let width = 270.0_f32;
+    let height = 360.0_f32;
+    let x = menu.pos.x.min(app.main_width - width - 16.0).max(16.0);
+    let flipped = menu.pos.y + height > app.main_height - 92.0;
+    let y = if flipped { (menu.pos.y - height).max(56.0) } else { menu.pos.y.max(56.0) };
+
+    let card = mouse_area(
+        container(body)
+            .width(width)
+            .padding(6)
+            .clip(true)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(popover_bg(p))),
+                border: Border { radius: 18.0.into(), ..Default::default() },
+                shadow: iced::Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                    offset: iced::Vector::new(0.0, 12.0),
+                    blur_radius: 32.0,
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Message::Noop);
+    let backdrop = mouse_area(Space::new(Length::Fill, Length::Fill))
+        .on_press(Message::ClosePlaylistMenu)
+        .on_right_press(Message::ClosePlaylistMenu);
+    let positioned = container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding { top: y, left: x, right: 0.0, bottom: 0.0 });
+
+    crate::ui::motion::AnimatedPop::new(
+        stack![backdrop, positioned]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        app.menu_anim,
+        if flipped { 8.0 } else { -8.0 },
     )
     .into()
 }

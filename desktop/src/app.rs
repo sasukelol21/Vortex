@@ -82,6 +82,29 @@ pub struct TrackMenuState {
     pub sub: TrackMenuSub,
 }
 
+/// Right-click menu of a playlist card ("liked" stands for the liked songs).
+#[derive(Debug, Clone)]
+pub struct PlaylistMenuState {
+    pub id: String,
+    pub title: String,
+    pub tracks: Vec<TrackItem>,
+    pub loading: bool,
+    pub confirm_delete: bool,
+    pub pos: iced::Point,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistAction {
+    Open,
+    Play,
+    Shuffle,
+    Enqueue,
+    Download,
+    RemoveDownload,
+    AskDelete,
+    Delete,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryTab {
     All,
@@ -446,6 +469,11 @@ pub enum Message {
     InstallUpdate,
     UpdateInstallFinished(Result<(), String>),
     DownloadPlaylistOffline(Vec<TrackItem>),
+    CancelOfflineDownloads,
+    OpenPlaylistMenu { id: String, title: String, confirm_delete: bool },
+    PlaylistMenuLoaded(String, Vec<TrackItem>),
+    ClosePlaylistMenu,
+    PlaylistMenuAction(PlaylistAction),
     OfflineTrackDownloaded(String, Result<(), String>),
     RemovePlaylistOffline(Vec<TrackItem>),
     Tick,
@@ -525,6 +553,7 @@ pub struct VortexApp {
     pub album_loading: bool,
     pub mix_page: MixPageData,
     pub track_menu: Option<TrackMenuState>,
+    pub playlist_menu: Option<PlaylistMenuState>,
     pub track_note_draft: String,
     pub trim_start_draft: String,
     pub trim_end_draft: String,
@@ -621,6 +650,7 @@ pub struct VortexApp {
     pub offline_dl_queue: Vec<TrackItem>,
     pub offline_dl_total: usize,
     pub offline_dl_done: usize,
+    pub offline_dl_failed: usize,
     pub offline_dl_active: bool,
     pub styles_pack_installed: bool,
     pub styles_pack_busy: bool,
@@ -759,6 +789,7 @@ impl VortexApp {
             album_loading: false,
             mix_page: MixPageData::default(),
             track_menu: None,
+            playlist_menu: None,
             track_note_draft: String::new(),
             trim_start_draft: String::new(),
             trim_end_draft: String::new(),
@@ -856,6 +887,7 @@ impl VortexApp {
             offline_dl_queue: Vec::new(),
             offline_dl_total: 0,
             offline_dl_done: 0,
+            offline_dl_failed: 0,
             offline_dl_active: false,
             styles_pack_installed: CoreClient::is_styles_pack_installed(),
             styles_pack_busy: false,
@@ -1372,7 +1404,10 @@ impl VortexApp {
     fn spawn_next_offline_download(&mut self) -> Task<Message> {
         let Some(next_track) = self.offline_dl_queue.first().cloned() else {
             self.offline_dl_active = false;
-            self.toast = Some("Playlist lista para escuchar sin conexión".into());
+            self.toast = Some(match self.offline_dl_failed {
+                0 => "Playlist lista para escuchar sin conexión".into(),
+                n => format!("Descarga terminada: {n} canciones no se pudieron bajar"),
+            });
             return Task::none();
         };
         self.offline_dl_queue.remove(0);
@@ -1686,6 +1721,35 @@ impl VortexApp {
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        let before = (self.screen, self.library_tab, self.liked_tracks.len());
+        let scrolled = match &msg {
+            Message::MainScrolled(vp) => Some(vp.relative_offset().y),
+            _ => None,
+        };
+        let task = self.handle(msg);
+        let changed = before != (self.screen, self.library_tab, self.liked_tracks.len());
+        // Ask for the covers of what is on screen, without waiting for a click on each song.
+        if changed && self.screen == Screen::Library && self.library_tab == LibraryTab::Liked {
+            let liked: Vec<TrackItem> = self.liked_tracks.iter().take(300).cloned().collect();
+            return Task::batch([task, self.prefetch_covers(&liked)]);
+        }
+        if let Some(at) = scrolled.filter(|_| self.screen == Screen::PlaylistDetail) {
+            // Long playlists: follow the scroll, a window of rows around what is visible.
+            let len = self.selected_playlist_items.len();
+            let middle = (at.clamp(0.0, 1.0) * len as f32) as usize;
+            let near: Vec<TrackItem> = self
+                .selected_playlist_items
+                .iter()
+                .skip(middle.saturating_sub(60))
+                .take(140)
+                .map(|e| e.track.clone())
+                .collect();
+            return Task::batch([task, self.prefetch_covers(&near)]);
+        }
+        task
+    }
+
+    fn handle(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::CoreReady(Ok(())) => {
                 self.core_ready = true;
@@ -1939,6 +2003,10 @@ impl VortexApp {
                 if self.show_profile_gate && self.profile_creating {
                     self.profile_creating = false;
                     self.profile_name_draft.clear();
+                    return Task::none();
+                }
+                if self.playlist_menu.is_some() {
+                    self.playlist_menu = None;
                     return Task::none();
                 }
                 if self.track_menu.is_some() {
@@ -4744,13 +4812,21 @@ impl VortexApp {
                 }
             }
             Message::DownloadPlaylistOffline(tracks) => {
-                if self.offline_dl_active {
-                    return Task::none();
-                }
                 let pending: Vec<TrackItem> = tracks
                     .into_iter()
                     .filter(|t| !self.is_track_offline(t))
+                    .filter(|t| !self.offline_dl_queue.iter().any(|q| q.id == t.id))
                     .collect();
+                // Already downloading: the new songs wait at the end of the queue.
+                if self.offline_dl_active {
+                    if !pending.is_empty() {
+                        self.offline_dl_total += pending.len();
+                        self.toast = Some(format!("{} canciones añadidas a la descarga", pending.len()));
+                        self.offline_dl_queue.extend(pending);
+                    }
+                    return Task::none();
+                }
+                self.offline_dl_failed = 0;
                 if pending.is_empty() {
                     self.toast = Some("Esta playlist ya está disponible sin conexión".into());
                     return Task::none();
@@ -4768,9 +4844,90 @@ impl VortexApp {
             Message::OfflineTrackDownloaded(tid, res) => {
                 if res.is_ok() {
                     self.offline_stems.insert(CoreClient::safe_offline_stem(&tid));
+                } else {
+                    self.offline_dl_failed += 1;
                 }
                 self.offline_dl_done += 1;
                 self.spawn_next_offline_download()
+            }
+            Message::CancelOfflineDownloads => {
+                // The song being downloaded right now still finishes.
+                self.offline_dl_total = self.offline_dl_total.saturating_sub(self.offline_dl_queue.len());
+                self.offline_dl_queue.clear();
+                Task::none()
+            }
+            Message::OpenPlaylistMenu { id, title, confirm_delete } => {
+                self.menu_anim = if self.config.reduced_motion { 1.0 } else { 0.0 };
+                self.track_menu = None;
+                let liked = id == "liked";
+                let tracks = if liked { self.liked_tracks.clone() } else { Vec::new() };
+                self.playlist_menu = Some(PlaylistMenuState {
+                    id: id.clone(),
+                    title,
+                    tracks,
+                    loading: !liked,
+                    confirm_delete,
+                    pos: self.cursor_pos,
+                });
+                if liked {
+                    return Task::none();
+                }
+                let Some(conn) = self.core_conn.clone() else {
+                    return Task::none();
+                };
+                let pid = id.clone();
+                Task::perform(
+                    async move {
+                        let api = CoreClient::new(conn);
+                        let items = api.get_playlist_items(&pid).await.unwrap_or_default();
+                        items.into_iter().map(|e| e.track).collect::<Vec<_>>()
+                    },
+                    move |tracks| Message::PlaylistMenuLoaded(id.clone(), tracks),
+                )
+            }
+            Message::PlaylistMenuLoaded(id, tracks) => {
+                if let Some(menu) = self.playlist_menu.as_mut().filter(|m| m.id == id) {
+                    menu.tracks = tracks;
+                    menu.loading = false;
+                }
+                Task::none()
+            }
+            Message::ClosePlaylistMenu => {
+                self.playlist_menu = None;
+                Task::none()
+            }
+            Message::PlaylistMenuAction(action) => {
+                if action == PlaylistAction::AskDelete {
+                    if let Some(menu) = self.playlist_menu.as_mut() {
+                        menu.confirm_delete = true;
+                    }
+                    return Task::none();
+                }
+                let Some(menu) = self.playlist_menu.take() else {
+                    return Task::none();
+                };
+                match action {
+                    PlaylistAction::Open if menu.id == "liked" => {
+                        self.update(Message::SetLibraryTab(LibraryTab::Liked))
+                    }
+                    PlaylistAction::Open => self.update(Message::OpenPlaylist(menu.id)),
+                    PlaylistAction::Delete if menu.id != "liked" => {
+                        self.update(Message::DeletePlaylist(menu.id))
+                    }
+                    PlaylistAction::Play => self.update(Message::PlayPlaylistLoaded(menu.tracks)),
+                    PlaylistAction::Shuffle => {
+                        let prefetch = self.prefetch_covers(&menu.tracks);
+                        Task::batch([prefetch, self.update(Message::PlayShuffled(menu.tracks))])
+                    }
+                    PlaylistAction::Enqueue => self.update(Message::EnqueueTracks(menu.tracks)),
+                    PlaylistAction::Download => {
+                        self.update(Message::DownloadPlaylistOffline(menu.tracks))
+                    }
+                    PlaylistAction::RemoveDownload => {
+                        self.update(Message::RemovePlaylistOffline(menu.tracks))
+                    }
+                    PlaylistAction::Delete | PlaylistAction::AskDelete => Task::none(),
+                }
             }
             Message::RemovePlaylistOffline(tracks) => {
                 let ids: Vec<String> = tracks
@@ -5663,7 +5820,8 @@ impl VortexApp {
             || self.import_open
             || self.create_playlist_open
             || self.sound_open
-            || self.track_menu.is_some();
+            || self.track_menu.is_some()
+            || self.playlist_menu.is_some();
         // On Home (Classic layout), keep wheel spin working over the top 3D CoverArc carousel while smooth-scrolling everywhere else!
         let carousel_passthrough =
             if self.screen == Screen::Home && self.config.home_layout == HomeLayout::Classic {
@@ -5904,7 +6062,13 @@ impl VortexApp {
                 .into();
         }
 
-        if self.track_menu.is_some() {
+        if self.playlist_menu.is_some() {
+            let menu = context_menu::playlist_menu_overlay(self, p);
+            stack![bg, foreground, menu]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else if self.track_menu.is_some() {
             let menu = context_menu::track_context_menu_overlay(self, p);
             if self.palette_open {
                 let overlay = views::search_palette_overlay(self, p);

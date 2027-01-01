@@ -59,9 +59,20 @@ fn heading<'a>(p: Palette, label: &'a str) -> Element<'a, Message> {
     txt_bold(label).size(20).color(p.ink).into()
 }
 
+/// Background of unselected controls: nearly solid when a photo is behind them.
+fn quiet(app: &VortexApp, p: Palette) -> Color {
+    if app.look.wallpaper {
+        alpha(popover_bg(p), 0.86)
+    } else {
+        alpha(p.ink, 0.07)
+    }
+}
+
 /// Rounded choice button: filled when selected.
 fn chip<'a>(app: &VortexApp, p: Palette, label: &'a str, active: bool, msg: Message) -> Element<'a, Message> {
     let (bright, on_bright) = fill(app, p);
+    let idle = quiet(app, p);
+    let photo = app.look.wallpaper;
     button(txt_semi(label).size(13).color(if active { on_bright } else { p.ink }))
         .padding([8, 18])
         .style(move |_, status| {
@@ -69,8 +80,10 @@ fn chip<'a>(app: &VortexApp, p: Palette, label: &'a str, active: bool, msg: Mess
             button::Style {
                 background: Some(Background::Color(if active {
                     bright
+                } else if hovered && !photo {
+                    alpha(p.ink, 0.14)
                 } else {
-                    alpha(p.ink, if hovered { 0.14 } else { 0.07 })
+                    idle
                 })),
                 border: Border { radius: 20.0.into(), ..Default::default() },
                 ..Default::default()
@@ -82,6 +95,7 @@ fn chip<'a>(app: &VortexApp, p: Palette, label: &'a str, active: bool, msg: Mess
 
 fn field<'a>(
     p: Palette,
+    back: Color,
     placeholder: &str,
     value: &str,
     on_input: fn(String) -> Message,
@@ -112,7 +126,7 @@ fn field<'a>(
     .padding([2, 16])
     .width(width)
     .style(move |_| container::Style {
-        background: Some(Background::Color(alpha(p.ink, 0.07))),
+        background: Some(Background::Color(back)),
         border: Border { radius: 22.0.into(), ..Default::default() },
         ..Default::default()
     })
@@ -296,7 +310,7 @@ fn play_buttons<'a>(app: &VortexApp, p: Palette, tracks: &[TrackItem]) -> iced::
     let (bright, on_bright) = fill(app, p);
     row![
         pill_button("Reproducir", bright, on_bright, Message::PlayFromList(tracks.to_vec(), 0)),
-        pill_button("Aleatorio", alpha(p.ink, 0.09), p.ink, Message::PlayShuffled(tracks.to_vec())),
+        pill_button("Aleatorio", quiet(app, p), p.ink, Message::PlayShuffled(tracks.to_vec())),
     ]
     .spacing(10)
     .align_y(Alignment::Center)
@@ -312,7 +326,7 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let header = row![
         txt_bold("Biblioteca").size(30).color(p.ink),
         horizontal_space(),
-        field(p, "Buscar en tu biblioteca", &app.library_filter, Message::LibraryFilterChanged, None, Length::Fixed(240.0)),
+        field(p, quiet(app, p), "Buscar en tu biblioteca", &app.library_filter, Message::LibraryFilterChanged, None, Length::Fixed(240.0)),
     ]
     .align_y(Alignment::Center)
     .spacing(10);
@@ -329,9 +343,19 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     }
     let actions = row![
         pill_button("Crear playlist", bright, on_bright, Message::OpenCreatePlaylistModal),
-        pill_button("Importar playlist", alpha(p.ink, 0.09), p.ink, Message::OpenImportModal),
+        pill_button("Importar playlist", quiet(app, p), p.ink, Message::OpenImportModal),
     ]
     .spacing(10);
+    let actions = if app.offline_dl_active {
+        actions.push(pill_button(
+            "Cancelar descarga",
+            quiet(app, p),
+            p.ink,
+            Message::CancelOfflineDownloads,
+        ))
+    } else {
+        actions
+    };
     let toolbar: Element<'_, Message> = if width > 900.0 {
         row![bar, horizontal_space(), actions].align_y(Alignment::Center).into()
     } else {
@@ -361,7 +385,7 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                         border: Border { radius: 22.0.into(), ..Default::default() },
                         ..Default::default()
                     });
-                tiles.push(tile(
+                let liked = tile(
                     app,
                     p,
                     heart.into(),
@@ -369,7 +393,16 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     format!("{} canciones", app.liked_tracks.len()),
                     side,
                     Message::SetLibraryTab(LibraryTab::Liked),
-                ));
+                );
+                tiles.push(
+                    mouse_area(liked)
+                        .on_right_press(Message::OpenPlaylistMenu {
+                            id: "liked".into(),
+                            title: "Canciones que te gustan".into(),
+                            confirm_delete: false,
+                        })
+                        .into(),
+                );
             }
             for pl in app.playlists.iter().filter(|pl| q.is_empty() || pl.title.to_lowercase().contains(&q)) {
                 let cover = app.entity_covers.get(&format!("pl:{}", pl.id)).or_else(|| {
@@ -384,6 +417,11 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                     side,
                     Message::OpenPlaylist(pl.id.clone()),
                 );
+                let menu = || Message::OpenPlaylistMenu {
+                    id: pl.id.clone(),
+                    title: pl.title.clone(),
+                    confirm_delete: false,
+                };
                 let buttons = row![
                     round_button(
                         icons::play(12.0, on_bright).into(),
@@ -393,12 +431,19 @@ pub fn library(app: &VortexApp, p: Palette) -> Element<'_, Message> {
                         Message::PlayPlaylistById(pl.id.clone()),
                     ),
                     horizontal_space(),
-                    small(icons::trash(13.0, p.ink3).into(), p, Message::DeletePlaylist(pl.id.clone())),
+                    round_button(
+                        icons::more_dots(14.0, p.ink).into(),
+                        34.0,
+                        quiet(app, p),
+                        alpha(p.ink, 0.14),
+                        menu(),
+                    ),
                 ]
                 .align_y(Alignment::Center)
                 .padding([0, 10])
                 .width(side + 20.0);
-                tiles.push(column![open, buttons].spacing(6).into());
+                let both = column![open, buttons].spacing(6);
+                tiles.push(mouse_area(both).on_right_press(menu()).into());
             }
             grid(tiles, per_row)
         }
@@ -659,6 +704,7 @@ pub fn search(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let link = row![
         field(
             p,
+            quiet(app, p),
             "Pega un enlace de YouTube, SoundCloud, Spotify, Apple Music, Deezer o TikTok…",
             &app.link_input,
             Message::LinkInputChanged,
