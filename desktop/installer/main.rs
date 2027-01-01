@@ -18,8 +18,11 @@ const PAYLOAD_ZIP: &[u8] = include_bytes!("payload.zip");
 
 const VERSION: &str = "1.3.0";
 /// Build this installer with `--cfg tempest` to get the Vortex Tempest Edition texts.
-/// It installs into the same folder, so it replaces the normal app and keeps its data.
+/// It installs into its own folder, next to the normal app. Both read the same playlists and
+/// settings, which live in `%LOCALAPPDATA%\Vortex` whatever folder the program runs from.
 const NAME: &str = if cfg!(tempest) { "Vortex Tempest" } else { "Vortex" };
+/// Folder and "Add or remove programs" key.
+const ID: &str = if cfg!(tempest) { "VortexTempest" } else { "Vortex" };
 
 #[link(name = "user32")]
 extern "system" {
@@ -39,7 +42,7 @@ fn msg_box(title: &str, text: &str, flags: u32) -> i32 {
 fn install_dir() -> Result<PathBuf, String> {
     let local = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "No se encontró la carpeta LOCALAPPDATA de Windows.".to_string())?;
-    Ok(PathBuf::from(local).join("Vortex"))
+    Ok(PathBuf::from(local).join(ID))
 }
 
 /// Absolute path of a Windows tool, so a same-named file beside our .exe is never run.
@@ -106,8 +109,8 @@ fn write_uninstaller(dest: &Path) -> Result<(), String> {
 Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
 if (-not $Silent) {
     $res = [System.Windows.MessageBox]::Show(
-        "¿Deseas desinstalar Vortex de tu equipo?`n`nTu configuración y playlists en AppData se conservarán salvo que las borres manualmente.",
-        "Desinstalar Vortex",
+        "¿Deseas desinstalar __NAME__ de tu equipo?`n`nTu configuración y playlists se conservan.",
+        "Desinstalar __NAME__",
         "YesNo",
         "Question"
     )
@@ -116,17 +119,24 @@ if (-not $Silent) {
 Stop-Process -Name "vortex" -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $desktop = [Environment]::GetFolderPath("Desktop")
-Remove-Item (Join-Path $desktop "Vortex.lnk") -Force -ErrorAction SilentlyContinue
-$startDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Vortex"
+Remove-Item (Join-Path $desktop "__NAME__.lnk") -Force -ErrorAction SilentlyContinue
+$startDir = Join-Path ([Environment]::GetFolderPath("Programs")) "__NAME__"
 Remove-Item $startDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item "HKCU:\Software\Classes\vortex" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\__ID__" -Recurse -Force -ErrorAction SilentlyContinue
 $installDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c ping 127.0.0.1 -n 2 > nul & rmdir /s /q `"$installDir`""
+# Only drop the vortex:// links if they open this copy.
+$open = (Get-ItemProperty "HKCU:\Software\Classes\vortex\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+if ($open -and $open.Contains("$installDir\vortex.exe")) {
+    Remove-Item "HKCU:\Software\Classes\vortex" -Recurse -Force -ErrorAction SilentlyContinue
+}
+# Delete only the program: playlists live in this folder too. rmdir without /s keeps it if not empty.
+$files = @("vortex.exe", "vortex.ico", "LICENSE", "Uninstall-Vortex.ps1", "Uninstall-Vortex.bat") | ForEach-Object { "`"$installDir\$_`"" }
+Start-Process cmd.exe -WindowStyle Hidden -ArgumentList "/c ping 127.0.0.1 -n 2 > nul & del /f /q $($files -join ' ') & rmdir `"$installDir`""
 if (-not $Silent) {
-    [System.Windows.MessageBox]::Show("Vortex se ha desinstalado correctamente.", "Desinstalar Vortex", "OK", "Information") | Out-Null
+    [System.Windows.MessageBox]::Show("__NAME__ se ha desinstalado correctamente.", "Desinstalar __NAME__", "OK", "Information") | Out-Null
 }
 "#;
+    let ps1 = ps1.replace("__NAME__", NAME).replace("__ID__", ID);
     fs::write(dest.join("Uninstall-Vortex.ps1"), ps1)
         .map_err(|e| format!("Error creando desinstalador: {e}"))?;
     let bat = "@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%~dp0Uninstall-Vortex.ps1\"\r\n";
@@ -137,6 +147,7 @@ if (-not $Silent) {
 
 fn register_shortcuts_and_registry(dest: &Path) -> Result<(), String> {
     let dest_esc = dest.to_string_lossy().replace('\'', "''");
+    let always_links = if cfg!(tempest) { "$false" } else { "$true" };
     let script = format!(
         r#"$ErrorActionPreference = 'Stop'
 $dest = '{dest_esc}'
@@ -148,7 +159,7 @@ $ws = New-Object -ComObject WScript.Shell
 
 # Desktop shortcut
 $desktop = [Environment]::GetFolderPath('Desktop')
-$sc1 = $ws.CreateShortcut((Join-Path $desktop 'Vortex.lnk'))
+$sc1 = $ws.CreateShortcut((Join-Path $desktop '{NAME}.lnk'))
 $sc1.TargetPath = $exe
 $sc1.WorkingDirectory = $dest
 $sc1.IconLocation = "$ico,0"
@@ -156,24 +167,24 @@ $sc1.Description = 'Vortex — Reproductor de música nativo 100% Rust'
 $sc1.Save()
 
 # Start Menu shortcuts
-$startDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'Vortex'
+$startDir = Join-Path ([Environment]::GetFolderPath('Programs')) '{NAME}'
 New-Item -ItemType Directory -Path $startDir -Force | Out-Null
-$sc2 = $ws.CreateShortcut((Join-Path $startDir 'Vortex.lnk'))
+$sc2 = $ws.CreateShortcut((Join-Path $startDir '{NAME}.lnk'))
 $sc2.TargetPath = $exe
 $sc2.WorkingDirectory = $dest
 $sc2.IconLocation = "$ico,0"
 $sc2.Description = 'Vortex — Reproductor de música nativo 100% Rust'
 $sc2.Save()
 
-$sc3 = $ws.CreateShortcut((Join-Path $startDir 'Desinstalar Vortex.lnk'))
+$sc3 = $ws.CreateShortcut((Join-Path $startDir 'Desinstalar {NAME}.lnk'))
 $sc3.TargetPath = $uninst
 $sc3.WorkingDirectory = $dest
 $sc3.IconLocation = "$ico,0"
-$sc3.Description = 'Desinstalar Vortex'
+$sc3.Description = 'Desinstalar {NAME}'
 $sc3.Save()
 
 # Add/Remove Programs (HKCU — no Admin required)
-$reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vortex'
+$reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{ID}'
 New-Item -Path $reg -Force | Out-Null
 Set-ItemProperty -Path $reg -Name 'DisplayName' -Value '{NAME}'
 Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{VERSION}'
@@ -188,12 +199,15 @@ Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1
 
 # Register vortex:// share URL protocol
 $proto = 'HKCU:\Software\Classes\vortex'
+# Tempest never takes the links away from a normal Vortex that already has them.
+if ({always_links} -or -not (Test-Path "$proto\shell\open\command")) {{
 New-Item -Path "$proto\DefaultIcon" -Force | Out-Null
 New-Item -Path "$proto\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path $proto -Name '(default)' -Value 'URL:Vortex Music Protocol'
 Set-ItemProperty -Path $proto -Name 'URL Protocol' -Value ''
 Set-ItemProperty -Path "$proto\DefaultIcon" -Name '(default)' -Value "`"$ico`",0"
 Set-ItemProperty -Path "$proto\shell\open\command" -Name '(default)' -Value "`"$exe`" `"%1`""
+}}
 "#
     );
     run_hidden(
@@ -208,11 +222,17 @@ fn do_install(silent: bool) -> Result<PathBuf, String> {
         let prompt = format!(
             "¿Deseas instalar {NAME} {VERSION} en tu equipo?\n\n\
              Carpeta: {}\n\n\
+             {}\
              • Reproductor 100 % Rust nativo con núcleo integrado (~65 MB RAM)\n\
              • Crea accesos directos en el Escritorio y Menú Inicio\n\
              • Registra enlaces vortex:// y desinstalador de Windows\n\
              • Actualizador integrado · Creado por sasukelol21",
-            dest.display()
+            dest.display(),
+            if cfg!(tempest) {
+                "Se instala aparte de Vortex: los dos comparten tus playlists.\n\n"
+            } else {
+                ""
+            }
         );
         if msg_box(
             &format!("Instalador de {NAME} {VERSION}"),
