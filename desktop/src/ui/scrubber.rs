@@ -18,6 +18,7 @@ pub struct IslandScrubber<Message> {
     #[allow(dead_code)]
     border_color: Color,
     radius: f32,
+    fade: f32,
     on_seek: Box<dyn Fn(f32) -> Message>,
 }
 
@@ -44,8 +45,16 @@ impl<Message> IslandScrubber<Message> {
             played_color,
             border_color,
             radius: 14.0,
+            fade: 76.0,
             on_seek: Box::new(on_seek),
         }
+    }
+
+    /// Thin solid bar with no feathered edge (Tempest players).
+    pub fn solid(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self.fade = 0.0;
+        self
     }
 
     fn ratio_at(bounds: Rectangle, cursor_x: f32) -> f32 {
@@ -187,7 +196,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for IslandScrubber<Me
         // 2. Played region wash across full height with soft feathered right edge
         let fill_w = (bounds.width * shown_progress).clamp(0.0, bounds.width);
         if fill_w > 1.0 {
-            let fade_px = 76.0_f32.min(fill_w);
+            let fade_px = self.fade.min(fill_w);
             let solid_end = ((fill_w - fade_px) / fill_w).clamp(0.0, 0.98);
             let played_bounds = Rectangle {
                 x: bounds.x,
@@ -201,7 +210,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for IslandScrubber<Me
                 .add_stop(
                     1.0,
                     Color {
-                        a: 0.0,
+                        a: if self.fade > 0.0 { 0.0 } else { self.played_color.a },
                         ..self.played_color
                     },
                 );
@@ -231,7 +240,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for IslandScrubber<Me
         } else {
             state.hover_x.filter(|&hx| hx > 240.0 && hx < bounds.width - 230.0)
         };
-        if let Some(hx) = guide_x {
+        if let Some(hx) = guide_x.filter(|_| self.fade > 0.0) {
             if self.duration_ms > 0 && hx > 6.0 && hx < bounds.width - 6.0 {
                 let line = Rectangle {
                     x: bounds.x + hx - 0.75,

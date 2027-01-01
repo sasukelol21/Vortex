@@ -88,6 +88,7 @@ fn lookup_exact(s: &str) -> Option<&'static str> {
         "Atrás" => "Back",
         "Buscar" => "Search",
         "Busca canciones, artistas o pega un enlace" => "Search songs, artists, or paste a link",
+        "¿Qué quieres escuchar?" => "What do you want to play?",
         "Buscar ajustes" => "Search settings",
         "Buscar en esta playlist" => "Search in this playlist",
         "Buscar en tu biblioteca…" => "Search your library…",

@@ -18,8 +18,13 @@ use crate::ui::{
 
 fn settings_nav_style(p: Palette, active: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, status| {
+        let tempest = crate::ui::tempest::ENABLED;
         let bg = if active {
-            Some(Background::Color(Color { a: 0.12, ..p.ink }))
+            Some(Background::Color(if tempest {
+                Color { a: 0.22, ..p.accent }
+            } else {
+                Color { a: 0.12, ..p.ink }
+            }))
         } else if matches!(status, button::Status::Hovered) {
             Some(Background::Color(Color { a: 0.06, ..p.ink }))
         } else {
@@ -31,7 +36,7 @@ fn settings_nav_style(p: Palette, active: bool) -> impl Fn(&iced::Theme, button:
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 10.0.into(),
+                radius: if tempest { 17.0 } else { 10.0 }.into(),
             },
             ..Default::default()
         }
@@ -467,13 +472,17 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     .height(Length::Fill)
     .padding([14, 10])
     .style(move |_| container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.22))),
+        background: Some(Background::Color(if crate::ui::tempest::ENABLED {
+            Color { a: 0.05, ..p.ink }
+        } else {
+            Color::from_rgba(0.0, 0.0, 0.0, 0.22)
+        })),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
             radius: iced::border::Radius {
-                top_left: 18.0,
-                bottom_left: 18.0,
+                top_left: if crate::ui::tempest::ENABLED { 34.0 } else { 18.0 },
+                bottom_left: if crate::ui::tempest::ENABLED { 34.0 } else { 18.0 },
                 top_right: 0.0,
                 bottom_right: 0.0,
             },
@@ -500,6 +509,12 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
         SettingsTab::Lyrics => lyrics_pane(app, p),
         SettingsTab::Theme => theme_pane(app, p),
         SettingsTab::Fonts => fonts_pane(p),
+        SettingsTab::Background if crate::ui::tempest::ENABLED => column![
+            crate::ui::tempest_look::picture_settings(app, p),
+            Space::with_height(18),
+            background_pane(app, p),
+        ]
+        .into(),
         SettingsTab::Background => background_pane(app, p),
         SettingsTab::Player => player_pane(p),
         SettingsTab::Motion => motion_pane(app, p),
@@ -540,7 +555,7 @@ pub fn settings_modal_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
         border: Border {
             color: panel_rim(p),
             width: 1.0,
-            radius: 18.0.into(),
+            radius: if crate::ui::tempest::ENABLED { 34.0 } else { 18.0 }.into(),
         },
         shadow: iced::Shadow {
             color: Color::from_rgba(0.0, 0.0, 0.0, 0.68),
@@ -1213,6 +1228,9 @@ fn lyrics_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 }
 
 fn theme_pane(app: &VortexApp, p: Palette) -> Element<'_, Message> {
+    if crate::ui::tempest::ENABLED {
+        return crate::ui::tempest::settings_pane(app, p);
+    }
     let mode_row = card_box(
         row![
             column![
@@ -2066,7 +2084,7 @@ fn about_pane<'a>(p: Palette) -> Element<'a, Message> {
             row![
                 icons::vortex_logo(38.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.9").size(20).color(p.ink),
+                    txt_bold(concat!("Vortex ", env!("CARGO_PKG_VERSION"))).size(20).color(p.ink),
                     txt_semi("Creado por sasukelol21").size(13).color(p.accent),
                     txt("Sin Electron · Sin Chromium · Sin procesos externos (iced wgpu + rodio + symphonia + Vortex Core)")
                         .size(12)

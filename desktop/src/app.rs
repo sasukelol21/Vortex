@@ -203,6 +203,15 @@ pub enum Message {
     },
     RefreshHome,
     Navigate(Screen),
+    SetTempestLayout(crate::ui::tempest::Layout),
+    SetTempestTone(crate::ui::tempest::Tone),
+    SetTempestLook(crate::ui::tempest::Look),
+    PreviewTempestLook(crate::ui::tempest::Look),
+    SaveTempestLook,
+    PickWallpaper,
+    WallpaperChosen(Option<Result<(), String>>),
+    RemoveWallpaper,
+    SkipTempestIntro,
     NavBack,
     NavForward,
     SmoothWheel(f32),
@@ -444,6 +453,11 @@ pub enum Message {
 
 pub struct VortexApp {
     pub config: AppConfig,
+    /// Tempest only: chosen layout and colour, spin of the record and opening animation.
+    pub look: crate::ui::tempest::Look,
+    pub disc_angle: f32,
+    pub intro: f32,
+    intro_last: Option<std::time::Instant>,
     pub show_profile_gate: bool,
     pub profile_manage_mode: bool,
     pub profile_creating: bool,
@@ -526,7 +540,7 @@ pub struct VortexApp {
     vol_hover_count: u8,
     vol_close_grace_ms: u16,
     vol_restore: f32,
-    boot_ultra_light: bool,
+    pub boot_ultra_light: bool,
     pub eq_bypass: bool,
     pub eq_naming_preset: bool,
     pub eq_preset_draft: String,
@@ -578,6 +592,8 @@ pub struct VortexApp {
     lyrics_auto_idx: Option<usize>,
     lyrics_manual_hold_ms: u32,
     cover_requested: HashSet<String>,
+    /// Covers in the order they arrived, so the oldest one is dropped first.
+    cover_order: std::collections::VecDeque<String>,
     search_debounce_ticks: u16,
     last_searched_query: String,
     search_generation: u64,
@@ -618,6 +634,8 @@ pub struct VortexApp {
     audio: AudioEngine,
     smtc: SmtcController,
 }
+
+const APP_NAME: &str = if crate::ui::tempest::ENABLED { "Vortex Tempest" } else { "Vortex" };
 
 impl VortexApp {
     pub fn new() -> (Self, Task<Message>) {
@@ -806,6 +824,7 @@ impl VortexApp {
             lyrics_auto_idx: None,
             lyrics_manual_hold_ms: 0,
             cover_requested: HashSet::new(),
+            cover_order: std::collections::VecDeque::new(),
             search_debounce_ticks: 0,
             last_searched_query: String::new(),
             search_generation: 0,
@@ -845,6 +864,10 @@ impl VortexApp {
                 .skip(1)
                 .find(|a| a.starts_with("vortex://") || a.starts_with("nuvo://")),
             anim_phase: 0.0,
+            look: crate::ui::tempest::Look::load(),
+            disc_angle: 0.0,
+            intro: if crate::ui::tempest::ENABLED { 0.0 } else { 1.0 },
+            intro_last: None,
             last_tick: std::time::Instant::now(),
             listened_ms_cur: 0,
             play_reported_cur: false,
@@ -868,15 +891,42 @@ impl VortexApp {
         (app, Task::batch([open_main.discard(), max_task, open_notch, boot_task]))
     }
 
+    /// The custom Tempest theme can draw everything a bit smaller or larger.
+    pub fn scale_factor(&self, window: window::Id) -> f64 {
+        use crate::ui::tempest::{Tone, ENABLED};
+        if ENABLED && self.look.tone == Tone::Personalizado && self.notch_window != Some(window) {
+            f64::from(self.look.custom.size.clamp(0.9, 1.1))
+        } else {
+            1.0
+        }
+    }
+
     pub fn title(&self, window: window::Id) -> String {
         if self.notch_window == Some(window) {
             return "Vortex Notch".to_string();
         }
         if let Some(tr) = self.current_track() {
-            format!("{} — {} · Vortex", tr.title, tr.artist)
+            format!("{} — {} · {}", tr.title, tr.artist, APP_NAME)
         } else {
-            "Vortex".to_string()
+            APP_NAME.to_string()
         }
+    }
+
+    /// Colours in use: the user's theme, or the Tempest colour in the Tempest build.
+    fn palette(&self) -> crate::theme::Palette {
+        if crate::ui::tempest::ENABLED {
+            return crate::ui::tempest::palette(&self.look);
+        }
+        let effective_style = if self.styles_pack_installed {
+            self.config.visual_style
+        } else {
+            VisualStyle::Classic
+        };
+        self.config
+            .theme
+            .palette(self.config.mode)
+            .with_custom_accent(self.config.custom_accent, self.config.mode)
+            .with_visual_style(effective_style)
     }
 
     pub fn theme(&self, window: window::Id) -> iced::Theme {
@@ -892,17 +942,7 @@ impl VortexApp {
                 },
             );
         }
-        let effective_style = if self.styles_pack_installed {
-            self.config.visual_style
-        } else {
-            VisualStyle::Classic
-        };
-        let p = self
-            .config
-            .theme
-            .palette(self.config.mode)
-            .with_custom_accent(self.config.custom_accent, self.config.mode)
-            .with_visual_style(effective_style);
+        let p = self.palette();
         iced::Theme::custom(
             format!("Vortex {}", self.config.theme.name()),
             iced::theme::Palette {
@@ -1009,7 +1049,8 @@ impl VortexApp {
     }
 
     fn prefetch_artist_media(&mut self, page: &ArtistPageData) -> Task<Message> {
-        let initial_tracks: Vec<TrackItem> = page.tracks.iter().take(80).cloned().collect();
+        // Only what the page shows at first; "Mostrar todo" loads the rest, so albums are not kept waiting.
+        let initial_tracks: Vec<TrackItem> = page.tracks.iter().take(12).cloned().collect();
         let pf_tracks = self.prefetch_covers(&initial_tracks);
         let mut tasks = vec![pf_tracks];
         let Some(conn) = self.core_conn.clone() else {
@@ -1399,12 +1440,32 @@ impl VortexApp {
         out
     }
 
+    /// Keeps at most 400 covers. Dropping any at random could remove one that had just appeared.
+    fn make_room_for_cover(&mut self, id: &str) {
+        if self.cover_cache.contains_key(id) {
+            return;
+        }
+        let playing = self.current_track().map(|t| t.id.clone());
+        while self.cover_cache.len() >= 400 {
+            let Some(old) = self.cover_order.pop_front() else {
+                break;
+            };
+            if playing.as_deref() == Some(old.as_str()) {
+                self.cover_order.push_back(old);
+                continue;
+            }
+            self.cover_cache.remove(&old);
+            self.cover_requested.remove(&old);
+        }
+        self.cover_order.push_back(id.to_string());
+    }
+
     fn prefetch_covers(&mut self, tracks: &[TrackItem]) -> Task<Message> {
         let Some(conn) = self.core_conn.clone() else {
             return Task::none();
         };
         let mut tasks = Vec::new();
-        for tr in tracks.iter().take(80) {
+        for tr in tracks.iter().take(300) {
             if self.cover_cache.contains_key(&tr.id) || self.cover_requested.contains(&tr.id) {
                 continue;
             }
@@ -1415,7 +1476,12 @@ impl VortexApp {
             tasks.push(Task::perform(
                 async move {
                     let api = CoreClient::new(c);
-                    let raw = api.fetch_cover_bytes(&tr_c).await;
+                    let mut raw = api.fetch_cover_bytes(&tr_c).await;
+                    if raw.is_none() {
+                        // One more try later: a busy moment should not leave a blank square.
+                        tokio::time::sleep(std::time::Duration::from_millis(2_000)).await;
+                        raw = api.fetch_cover_bytes(&tr_c).await;
+                    }
                     let processed = match raw {
                         Some(b) => tokio::task::spawn_blocking(move || covers::process_cover_bytes(&b))
                             .await
@@ -1512,6 +1578,7 @@ impl VortexApp {
             };
             let id = ent.id.clone();
             let c = conn.clone();
+            let url = crate::api::sized_cover_url(&url);
             tasks.push(Task::perform(
                 async move {
                     let api = CoreClient::new(c);
@@ -2378,11 +2445,12 @@ impl VortexApp {
                                 }
                             },
                             async {
-                                if run_sc {
-                                    api.search_soundcloud_hits(&q).await
-                                } else {
-                                    Ok(Vec::new())
+                                if !run_sc {
+                                    return Ok(Vec::new());
                                 }
+                                // SoundCloud can take very long, so YouTube is not kept waiting for it.
+                                let wait = if source == SearchSource::SoundCloud { 15_000 } else { 2_500 };
+                                api.search_soundcloud_within(&q, wait).await
                             },
                         );
 
@@ -2405,7 +2473,10 @@ impl VortexApp {
                                 bundle.entities = yt.entities;
                                 yt_songs = yt.songs;
                             }
-                            Err(e) => first_err = Some(e),
+                            Err(e) => {
+                                bundle.warning = Some(e.clone());
+                                first_err = Some(e);
+                            }
                         }
 
                         let sc_hits = match sc_res {
@@ -2422,6 +2493,7 @@ impl VortexApp {
                         bundle.songs = api
                             .rank_songs(&q, &local_all, &yt_songs, &sc_hits)
                             .await;
+                        crate::api::demote_reuploads(&q, &mut bundle.songs);
 
                         if bundle.songs.is_empty() && bundle.entities.is_empty() {
                             if let Some(err) = first_err {
@@ -2449,7 +2521,12 @@ impl VortexApp {
                         if self.search_cache.len() > 40 {
                             self.search_cache.clear();
                         }
-                        self.search_cache.insert(cache_key, bundle.clone());
+                        // An incomplete answer is not remembered, so searching again retries.
+                        if let Some(warning) = &bundle.warning {
+                            self.toast = Some(format!("Faltan resultados. {warning}"));
+                        } else {
+                            self.search_cache.insert(cache_key, bundle.clone());
+                        }
                         let pf_tracks = self.prefetch_covers(&bundle.songs);
                         let mut all_ents = bundle.entities.clone();
                         if let Some(ref top) = bundle.top_entity {
@@ -3290,21 +3367,7 @@ impl VortexApp {
             }
             Message::CoverLoaded(id, cov) => {
                 if let Some(c) = cov {
-                    if self.cover_cache.len() >= 180 {
-                        let cur_id = self.current_track().map(|t| t.id.clone());
-                        if let Some(k) = self
-                            .cover_cache
-                            .keys()
-                            .find(|k| {
-                                cur_id.as_deref() != Some(k.as_str())
-                                    && !self.queue.iter().any(|q| q.id == **k)
-                            })
-                            .cloned()
-                        {
-                            self.cover_cache.remove(&k);
-                            self.cover_requested.remove(&k);
-                        }
-                    }
+                    self.make_room_for_cover(&id);
                     self.cover_cache.insert(id.clone(), c.handle.clone());
                     self.cover_colors.insert(id.clone(), c.accent);
                     if self.current_track().map(|t| t.id.as_str()) == Some(id.as_str()) {
@@ -3316,21 +3379,7 @@ impl VortexApp {
                 Task::none()
             }
             Message::BatchCoverLoaded(id, cov) => {
-                if self.cover_cache.len() >= 180 {
-                    let cur_id = self.current_track().map(|t| t.id.clone());
-                    if let Some(k) = self
-                        .cover_cache
-                        .keys()
-                        .find(|k| {
-                            cur_id.as_deref() != Some(k.as_str())
-                                && !self.queue.iter().any(|q| q.id == **k)
-                        })
-                        .cloned()
-                    {
-                        self.cover_cache.remove(&k);
-                        self.cover_requested.remove(&k);
-                    }
-                }
+                self.make_room_for_cover(&id);
                 self.cover_cache.insert(id.clone(), cov.handle.clone());
                 self.cover_colors.insert(id.clone(), cov.accent);
                 if self.current_track().map(|t| t.id.as_str()) == Some(id.as_str())
@@ -3433,6 +3482,67 @@ impl VortexApp {
                         return self.start_playing_current();
                     }
                 }
+                Task::none()
+            }
+            Message::SetTempestLayout(layout) => {
+                self.look.layout = layout;
+                self.look.save();
+                Task::none()
+            }
+            Message::SkipTempestIntro => {
+                self.intro = 1.0;
+                Task::none()
+            }
+            Message::SetTempestTone(tone) => {
+                self.look.tone = tone;
+                self.look.save();
+                Task::none()
+            }
+            Message::SetTempestLook(look) => {
+                self.look = look;
+                self.look.save();
+                Task::none()
+            }
+            Message::PreviewTempestLook(look) => {
+                self.look = look;
+                Task::none()
+            }
+            Message::SaveTempestLook => {
+                self.look.save();
+                Task::none()
+            }
+            Message::PickWallpaper => Task::perform(
+                async {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_title("Elige un fondo")
+                        .add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"])
+                        .pick_file()
+                        .await?;
+                    let path = picked.path().to_path_buf();
+                    let done = tokio::task::spawn_blocking(move || {
+                        crate::ui::tempest_look::import_wallpaper(&path)
+                    })
+                    .await;
+                    Some(done.unwrap_or_else(|_| Err("No se pudo cargar el fondo".into())))
+                },
+                Message::WallpaperChosen,
+            ),
+            Message::WallpaperChosen(result) => {
+                match result {
+                    Some(Ok(())) => {
+                        self.look.wallpaper = true;
+                        self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
+                        self.look.save();
+                    }
+                    Some(Err(e)) => self.toast = Some(e),
+                    None => {}
+                }
+                Task::none()
+            }
+            Message::RemoveWallpaper => {
+                crate::ui::tempest_look::delete_wallpaper();
+                self.look.wallpaper = false;
+                self.look.save();
                 Task::none()
             }
             Message::Seek(ms) => {
@@ -4941,6 +5051,21 @@ impl VortexApp {
                 if self.config.aurora_enabled && !self.config.reduced_motion {
                     self.anim_phase = (self.anim_phase + dt_s) % 628.318;
                 }
+                if crate::ui::tempest::ENABLED {
+                    // The record only turns while it can be seen.
+                    if self.is_playing && self.main_focused && !self.config.reduced_motion {
+                        self.disc_angle = (self.disc_angle + dt_s * 0.8) % std::f32::consts::TAU;
+                    }
+                    if self.intro < 1.0 {
+                        // Follows the clock, but a stall while the app loads never skips it.
+                        let now = std::time::Instant::now();
+                        let step = self
+                            .intro_last
+                            .replace(now)
+                            .map_or(0.0, |last| (now - last).as_secs_f32().min(0.1));
+                        self.intro = (self.intro + step / crate::ui::tempest::INTRO_SECONDS).min(1.0);
+                    }
+                }
                 if self.config.aurora_enabled && self.config.aurora_bass_reactive && self.is_playing {
                     let target = self.audio.eq.read_bass_energy();
                     let rate = if target > self.bass_pulse { 0.38 } else { 0.14 };
@@ -5332,6 +5457,9 @@ impl VortexApp {
     }
 
     fn needs_high_fps(&self) -> bool {
+        if crate::ui::tempest::ENABLED && self.intro < 1.0 {
+            return true;
+        }
         let top_target = match self.screen {
             Screen::Home => 0.0_f32,
             Screen::Library | Screen::PlaylistDetail => 1.0,
@@ -5404,6 +5532,8 @@ impl VortexApp {
         } else {
             let tick_ms = if !self.main_focused {
                 500
+            } else if crate::ui::tempest::ENABLED {
+                if self.is_playing && !self.config.reduced_motion { 50 } else { 330 }
             } else if self.config.aurora_enabled && !self.config.reduced_motion && self.config.aurora_fps > 0 {
                 (1000 / self.config.aurora_fps.clamp(1, 60) as u64).max(16)
             } else {
@@ -5484,17 +5614,21 @@ impl VortexApp {
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
-        let effective_style = if self.styles_pack_installed {
-            self.config.visual_style
+        let content = self.view_content(window);
+        if !crate::ui::tempest::ENABLED || self.notch_window == Some(window) {
+            return content;
+        }
+        // Always two layers, so finishing the intro does not reset any scroll position.
+        let intro: Element<'_, Message> = if self.intro < 1.0 {
+            crate::ui::tempest::intro(self, self.palette())
         } else {
-            VisualStyle::Classic
+            iced::widget::Space::with_width(0).height(0).into()
         };
-        let p = self
-            .config
-            .theme
-            .palette(self.config.mode)
-            .with_custom_accent(self.config.custom_accent, self.config.mode)
-            .with_visual_style(effective_style);
+        stack![content, intro].width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn view_content(&self, window: window::Id) -> Element<'_, Message> {
+        let p = self.palette();
 
         if self.notch_window == Some(window) {
             return notch::notch_view(self, p);
@@ -5607,16 +5741,21 @@ impl VortexApp {
             ));
         }
 
-        let hide_bottom_player =
-            self.screen == Screen::Home && self.config.home_layout == HomeLayout::Arcade;
+        let hide_bottom_player = crate::ui::tempest::ENABLED
+            || (self.screen == Screen::Home && self.config.home_layout == HomeLayout::Arcade);
         let bottom_bar: Element<'_, Message> = if hide_bottom_player {
             iced::widget::Space::with_height(0).into()
         } else {
             views::player_bar(self, p)
         };
-        let foreground_base = column![views::top_bar(self, p), mid, bottom_bar]
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let foreground_base: Element<'_, Message> = if crate::ui::tempest::ENABLED {
+            crate::ui::tempest::frame(self, p, views::top_bar(self, p), mid.into())
+        } else {
+            column![views::top_bar(self, p), mid, bottom_bar]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        };
 
         // Sleek auto-dismissing animated Nuvo Toaster pill above the bottom player bar!
         // ALWAYS keep `stack![foreground_base, toast_slot]` constant so showing/hiding a toast
@@ -5658,7 +5797,7 @@ impl VortexApp {
                 .padding(iced::Padding {
                     top: 0.0,
                     right: 0.0,
-                    bottom: 84.0,
+                    bottom: if crate::ui::tempest::ENABLED { 150.0 } else { 84.0 },
                     left: 0.0,
                 }),
                 self.toast_anim,
@@ -5673,7 +5812,9 @@ impl VortexApp {
             .height(Length::Fill)
             .into();
 
-        let bg_base: Element<'_, Message> = if self.config.aurora_enabled {
+        let bg_base: Element<'_, Message> = if crate::ui::tempest::ENABLED {
+            crate::ui::tempest::background(&self.look, p)
+        } else if self.config.aurora_enabled {
             if self.boot_ultra_light {
                 iced::widget::canvas(BackdropCanvas {
                     palette: p,
@@ -5706,7 +5847,7 @@ impl VortexApp {
         // Exact 2-layer Nuvo Artist Backdrop:
         // 1) Deep full-window blurred & saturated wash (`Field.tsx` `<Backdrop>`)
         // 2) Crisp wide panoramic banner anchored at `32%` vertical with `--n-hero: clamp(390px, 35vw, 640px)`!
-        let bg: Element<'_, Message> = if self.screen == Screen::Artist {
+        let bg: Element<'_, Message> = if self.screen == Screen::Artist && !crate::ui::tempest::ENABLED {
             if let Some(bd) = self.artist_backdrop.as_ref() {
                 let hero_h = (self.main_width * 0.35).clamp(390.0, 640.0);
                 let ambient_layer = container(

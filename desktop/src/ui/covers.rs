@@ -55,7 +55,9 @@ pub fn process_cover_bytes(raw: &[u8]) -> ProcessedCover {
             let accent = extract_accent(&sq);
 
             // 4. Apply silky anti-aliased SDF rounded corners (proportional ~8% radius)
-            round_corners_aa(&mut sq, target as f32 * 0.078);
+            // Tempest uses rounder covers, like the Android app.
+            let corner = if crate::ui::tempest::ENABLED { 0.14 } else { 0.078 };
+            round_corners_aa(&mut sq, target as f32 * corner);
 
             let pixels = sq.into_raw();
             return ProcessedCover {
@@ -191,8 +193,9 @@ pub fn process_artist_backdrop(raw: &[u8], deep: Color) -> ProcessedArtistBackdr
 
             // === LAYER 1: Sharp wide banner framed at Nuvo's exact `object-position: 50% 32%` ===
             // Target aspect ~2.85 (960x336 saves 44% GPU atlas + RAM while staying crisp!)
-            let target_w = 960u32;
-            let target_h = 336u32;
+            // Tempest shows the photo as a card of its own: wider, with nothing faded or darkened.
+            let tempest = crate::ui::tempest::ENABLED;
+            let (target_w, target_h) = if tempest { (1440u32, 360u32) } else { (960u32, 336u32) };
             let target_aspect = target_w as f32 / target_h as f32;
             let src_aspect = w as f32 / h as f32;
 
@@ -220,7 +223,7 @@ pub fn process_artist_backdrop(raw: &[u8], deep: Color) -> ProcessedArtistBackdr
             let db = deep.b * 255.0;
             let th_f = target_h as f32;
 
-            for y in 0..target_h {
+            for y in 0..if tempest { 0 } else { target_h } {
                 let ny = y as f32 / th_f;
 
                 // Exact Nuvo `.shade` top & bottom gradients (`Banner.module.css` lines 55-56):
@@ -259,6 +262,10 @@ pub fn process_artist_backdrop(raw: &[u8], deep: Color) -> ProcessedArtistBackdr
                     px[2] = (px[2] as f32 * inv_s + db * shade).clamp(0.0, 255.0).round() as u8;
                     px[3] = (255.0 * mask_a).clamp(0.0, 255.0).round() as u8;
                 }
+            }
+
+            if tempest {
+                round_corners_aa(&mut sharp, 36.0);
             }
 
             // === LAYER 2: Full-window heavily blurred & saturated ambient wash (`Field.tsx` `<Backdrop>`) ===

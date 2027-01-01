@@ -21,6 +21,15 @@ const ONEST_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Onest-Medium.ttf");
 const ONEST_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Onest-SemiBold.ttf");
 const ONEST_BOLD: &[u8] = include_bytes!("../assets/fonts/Onest-Bold.ttf");
 
+// Tempest uses the same typeface as the phone app.
+#[cfg(feature = "tempest")]
+const OUTFIT: [&[u8]; 4] = [
+    include_bytes!("../assets/fonts/outfit_regular.ttf"),
+    include_bytes!("../assets/fonts/outfit_medium.ttf"),
+    include_bytes!("../assets/fonts/outfit_semibold.ttf"),
+    include_bytes!("../assets/fonts/outfit_bold.ttf"),
+];
+
 fn load_cjk_fallback_fonts() -> Vec<Cow<'static, [u8]>> {
     let mut loaded = Vec::new();
     // Register Windows CJK fallback so Japanese/Korean/Chinese titles (唱, うっせぇわ, アイ・アイ・ア)
@@ -65,11 +74,17 @@ pub fn main() -> iced::Result {
     let mut app = iced::daemon(VortexApp::title, VortexApp::update, VortexApp::view)
         .subscription(VortexApp::subscription)
         .theme(VortexApp::theme)
-        .default_font(iced::Font::with_name("Onest"))
+        .scale_factor(VortexApp::scale_factor)
+        .default_font(iced::Font::with_name(ui::UI_FONT))
         .font(ONEST_REGULAR)
         .font(ONEST_MEDIUM)
         .font(ONEST_SEMIBOLD)
         .font(ONEST_BOLD);
+
+    #[cfg(feature = "tempest")]
+    for font_bytes in OUTFIT {
+        app = app.font(font_bytes);
+    }
 
     for font_bytes in load_cjk_fallback_fonts() {
         app = app.font(font_bytes);

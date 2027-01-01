@@ -143,9 +143,18 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     })
     .into();
 
-    let mut left_nav = row![brand_btn, Space::with_width(8), nav_pill]
-        .align_y(Alignment::Center)
-        .spacing(4);
+    // Tempest has its own navigation; only the "bubble" layout keeps it up here.
+    let mut left_nav = if crate::ui::tempest::ENABLED {
+        if app.look.layout == crate::ui::tempest::Layout::Burbuja {
+            row![brand_btn, Space::with_width(8), crate::ui::tempest::horizontal_nav(app, p, 40.0)]
+        } else {
+            row![]
+        }
+    } else {
+        row![brand_btn, Space::with_width(8), nav_pill]
+    }
+    .align_y(Alignment::Center)
+    .spacing(4);
 
     if app.can_go_back() {
         left_nav = left_nav.push(Space::with_width(8)).push(
@@ -177,6 +186,16 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
             .style(subtle_button_style(p, false, 6.0))
             .on_press(Message::ClosePalette)
             .into()
+    } else if crate::ui::tempest::ENABLED {
+        // One soft label without outlines, which look jagged at this size.
+        container(txt_semi("Ctrl K").size(10.5).color(p.ink3))
+            .padding([4, 9])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color { a: 0.07, ..p.ink })),
+                border: Border { radius: 9.0.into(), ..Default::default() },
+                ..Default::default()
+            })
+            .into()
     } else {
         row![
             container(txt_semi("Ctrl").size(10).color(p.ink2))
@@ -206,15 +225,23 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .into()
     };
 
+    let tempest = crate::ui::tempest::ENABLED;
+    let light = tempest && app.look.is_light();
+    let placeholder = if tempest {
+        "¿Qué quieres escuchar?"
+    } else {
+        "Busca canciones, artistas o pega un enlace"
+    };
+
     let search_pill = container(
         row![
-            icons::search(14.0, p.ink3),
-            text_input(&crate::i18n::t("Busca canciones, artistas o pega un enlace"), &app.search_query)
+            icons::search(if tempest { 16.0 } else { 14.0 }, if tempest { p.accent } else { p.ink3 }),
+            text_input(&crate::i18n::t(placeholder), &app.search_query)
                 .id(SEARCH_INPUT_ID.clone())
                 .on_input(Message::SearchQueryChanged)
                 .on_submit(Message::SubmitTopBarQuery)
-                .padding([5, 6])
-                .size(12)
+                .padding(if tempest { [7, 6] } else { [5, 6] })
+                .size(if tempest { 14 } else { 12 })
                 .width(Length::Fill)
                 .style(move |_theme, _status| text_input::Style {
                     background: Background::Color(Color::TRANSPARENT),
@@ -227,11 +254,22 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
             keycap,
         ]
         .align_y(Alignment::Center)
-        .spacing(8)
-        .padding([3, 12]),
+        .spacing(if tempest { 10 } else { 8 })
+        .padding(if tempest { [2, 14] } else { [3, 12] }),
     )
-    .width(Length::Fixed(390.0))
+    .width(Length::Fixed(if tempest { 380.0 } else { 390.0 }))
     .style(move |_| {
+        if tempest {
+            return container::Style {
+                background: Some(Background::Color(if light {
+                    Color { a: 0.80, ..Color::WHITE }
+                } else {
+                    Color { a: 0.75, ..p.raised }
+                })),
+                border: Border { radius: 22.0.into(), ..Default::default() },
+                ..Default::default()
+            };
+        }
         let (bg, rim, bw) = match p.style {
             VisualStyle::LiquidGlass => (Color { a: 0.24, ..p.raised }, panel_rim(p), 1.15),
             VisualStyle::Glow => (Color { a: 0.62, ..p.deep }, panel_rim(p), 1.3),
@@ -297,9 +335,11 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
         .style(ghost_icon_style(p, false, 15.0))
         .on_press(Message::OpenProfileGate);
 
-    let right_controls = container(
+    // Tempest reaches folders, colours and settings from its own menu, so the bar stays clean.
+    let shortcuts: Element<'a, Message> = if crate::ui::tempest::ENABLED {
+        Space::with_width(0).into()
+    } else {
         row![
-            profile_btn,
             button(icons::folder_plus(15.0, p.ink2))
                 .width(30)
                 .height(30)
@@ -318,6 +358,15 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
                 .padding(7)
                 .style(ghost_icon_style(p, app.settings_open, 15.0))
                 .on_press(Message::OpenSettings(SettingsTab::Language)),
+        ]
+        .spacing(2)
+        .into()
+    };
+
+    let right_controls = container(
+        row![
+            profile_btn,
+            shortcuts,
             Space::with_width(4),
             button(icons::win_minimize(13.0, p.ink2))
                 .width(30)
@@ -368,7 +417,7 @@ pub fn top_bar<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     container(
         row![left_nav, drag_left, search_pill, drag_right, right_controls]
             .align_y(Alignment::Center)
-            .padding([10, 16]),
+            .padding(if tempest { [6, 16] } else { [10, 16] }),
     )
     .width(Length::Fill)
     .height(52)
@@ -423,6 +472,10 @@ fn home_layout_switcher<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Messa
 /// Home screen supporting 4 selectable layouts (Classic = default Nuvo view, Bento, Editorial, Compact)
 pub fn home_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let discover = app.discover_pool();
+
+    if crate::ui::tempest::ENABLED && !discover.is_empty() {
+        return crate::ui::tempest::home(app, p, discover);
+    }
 
     if !discover.is_empty() {
         match app.config.home_layout {
@@ -2231,6 +2284,9 @@ fn home_arcade_view<'a>(app: &'a VortexApp, discover: &[TrackItem], p: Palette) 
 }
 
 pub fn search_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
+    if crate::ui::tempest::ENABLED {
+        return crate::ui::tempest::search(app, p);
+    }
     let controls = container(
         column![
             row![
@@ -2352,6 +2408,9 @@ fn source_chip<'a>(label: &'a str, src: SearchSource, active: SearchSource, p: P
 }
 
 pub fn library_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
+    if crate::ui::tempest::ENABLED {
+        return crate::ui::tempest::library(app, p);
+    }
     let header = row![
         txt_bold("Biblioteca").size(28).color(p.ink),
         horizontal_space(),
@@ -3513,6 +3572,10 @@ fn latest_artist_release<'a>(
 /// Full-bleed Artist Hero & Discography page matching Nuvo's Artist screen (Image 4!)
 pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let page = &app.artist_page;
+    if crate::ui::tempest::ENABLED {
+        let latest = latest_artist_release(&page.albums, &page.singles);
+        return crate::ui::tempest::artist(app, p, latest);
+    }
 
     let artist_plays = app
         .stats
@@ -3569,7 +3632,6 @@ pub fn artist_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
     let hero_h = (app.main_width * 0.35).clamp(390.0, 640.0);
     let title_sz = (app.main_width * 0.062).clamp(64.0, 118.0);
     let top_pad = (hero_h - title_sz - 146.0).max(150.0);
-
     let hero = container(
         column![
             Space::with_height(top_pad),
@@ -4142,6 +4204,9 @@ pub fn album_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
 
 /// Floating Nuvo-style Ctrl+K Command Palette search overlay directly beneath the top search bar!
 pub fn search_palette_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
+    if crate::ui::tempest::ENABLED {
+        return crate::ui::tempest::popup(app, p);
+    }
     let q = app.search_query.trim();
     let q_low = q.to_lowercase();
 
@@ -4793,9 +4858,13 @@ pub fn lyrics_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
         let cover = app.current_cover.as_ref().or_else(|| app.cover_cache.get(&tr.id));
         column![
             Space::with_height(24),
-            cover_box(cover, 240.0, 18.0, p),
+            if crate::ui::tempest::ENABLED {
+                crate::ui::tempest::disc(app, p, 280.0)
+            } else {
+                cover_box(cover, 240.0, 18.0, p).into()
+            },
             Space::with_height(16),
-            txt_bold(&tr.title).size(20).color(p.ink),
+            txt_bold(&tr.title).size(if crate::ui::tempest::ENABLED { 26 } else { 20 }).color(p.ink),
             txt(&tr.artist).size(14).color(p.ink2),
             Space::with_height(12),
             button(
@@ -5539,7 +5608,7 @@ pub fn about_view(app: &VortexApp, p: Palette) -> Element<'_, Message> {
             row![
                 icons::vortex_logo(34.0, p.accent),
                 column![
-                    txt_bold("Vortex 1.2.9").size(24).color(p.ink),
+                    txt_bold(concat!("Vortex ", env!("CARGO_PKG_VERSION"))).size(24).color(p.ink),
                     txt("Reproductor de música de escritorio 100 % Rust nativo (iced GPU + rodio/symphonia + Vortex Core)")
                         .size(13)
                         .color(p.ink2),

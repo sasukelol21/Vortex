@@ -11,6 +11,8 @@ pub mod settings;
 pub mod shader_bg;
 pub mod smooth_scroll;
 pub mod sound_popover;
+pub mod tempest;
+pub mod tempest_look;
 pub mod transition;
 pub mod views;
 
@@ -244,20 +246,22 @@ pub fn thin_scrollbar_style(p: Palette) -> impl Fn(&iced::Theme, scrollable::Sta
     }
 }
 
+pub const UI_FONT: &str = if cfg!(feature = "tempest") { "Outfit" } else { "Onest" };
+
 pub const FONT_MEDIUM: Font = Font {
-    family: Family::Name("Onest"),
+    family: Family::Name(UI_FONT),
     weight: Weight::Medium,
     ..Font::DEFAULT
 };
 
 pub const FONT_SEMIBOLD: Font = Font {
-    family: Family::Name("Onest"),
+    family: Family::Name(UI_FONT),
     weight: Weight::Semibold,
     ..Font::DEFAULT
 };
 
 pub const FONT_BOLD: Font = Font {
-    family: Family::Name("Onest"),
+    family: Family::Name(UI_FONT),
     weight: Weight::Bold,
     ..Font::DEFAULT
 };

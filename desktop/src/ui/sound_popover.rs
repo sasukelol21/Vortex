@@ -1761,6 +1761,22 @@ pub fn volume_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     )
     .into();
 
+    // Tempest moves its player around, so the popover follows wherever the speaker was drawn.
+    if crate::ui::tempest::ENABLED {
+        const ROOM: f32 = 210.0;
+        let (centre, top) = speaker_position();
+        let anchored = column![
+            Space::with_height((top - 6.0 - ROOM).max(0.0)),
+            row![
+                Space::with_width((centre - 26.0).max(0.0)),
+                container(expanding).height(ROOM).align_bottom(ROOM),
+            ],
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
+        return TopLayer::new(anchored).into();
+    }
+
     // Positioned directly above the right-most speaker icon in the floating player bar!
     let anchored = column![
         Space::with_height(Length::Fill),
@@ -1771,6 +1787,17 @@ pub fn volume_popover_overlay<'a>(app: &'a VortexApp, p: Palette) -> Element<'a,
     .height(Length::Fill);
 
     TopLayer::new(anchored).into()
+}
+
+/// Where the speaker button was last drawn: horizontal centre and top edge, in window points.
+static SPEAKER: [std::sync::atomic::AtomicU32; 2] = [
+    std::sync::atomic::AtomicU32::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+];
+
+fn speaker_position() -> (f32, f32) {
+    let read = |i: usize| f32::from_bits(SPEAKER[i].load(std::sync::atomic::Ordering::Relaxed));
+    (read(0), read(1))
 }
 
 /// Hover + mouse-wheel trigger button for the player bar speaker icon
@@ -1875,6 +1902,9 @@ impl<'a, Message> iced::advanced::Widget<Message, iced::Theme, iced::Renderer>
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let bounds = layout.bounds();
+        SPEAKER[0].store(bounds.center_x().to_bits(), std::sync::atomic::Ordering::Relaxed);
+        SPEAKER[1].store(bounds.y.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,

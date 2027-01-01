@@ -233,6 +233,23 @@ pub struct SearchBundle {
     pub top_entity: Option<SearchEntity>,
     pub songs: Vec<TrackItem>,
     pub entities: Vec<SearchEntity>,
+    /// Set when a source did not answer, so the results are incomplete.
+    pub warning: Option<String>,
+}
+
+/// SoundCloud copies posted by someone else ("Ado - Odo" uploaded by another user) go last.
+pub fn demote_reuploads(query: &str, songs: &mut [TrackItem]) {
+    let q = query.trim().to_lowercase();
+    songs.sort_by_key(|t| {
+        if t.source != TrackSource::SoundCloud {
+            return false;
+        }
+        let title = t.title.to_lowercase();
+        [" - ", " – ", " — "]
+            .iter()
+            .filter_map(|sep| title.split_once(sep))
+            .any(|(who, _)| who.trim() == q && !t.artist.to_lowercase().contains(&q))
+    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,7 +409,7 @@ impl CoreClient {
             for a in arr {
                 let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
                 let dl = a.get("browser_download_url").and_then(|x| x.as_str()).unwrap_or("");
-                if name.to_ascii_lowercase().ends_with(".exe") && !dl.is_empty() {
+                if is_own_installer(name, cfg!(feature = "tempest")) && !dl.is_empty() {
                     download_url = dl.to_string();
                     exe_name = name.to_string();
                     sha256 = a
@@ -875,6 +892,23 @@ impl CoreClient {
             }
         }
         Ok(out)
+    }
+
+    /// Gives up after `wait_ms`; the request goes on behind, so the SoundCloud key is ready next time.
+    pub async fn search_soundcloud_within(
+        &self,
+        query: &str,
+        wait_ms: u64,
+    ) -> Result<Vec<SoundCloudHit>, String> {
+        let (client, query) = (
+            Self { conn: self.conn.clone(), http: self.http.clone() },
+            query.to_string(),
+        );
+        let job = tokio::spawn(async move { client.search_soundcloud_hits(&query).await });
+        match tokio::time::timeout(Duration::from_millis(wait_ms), job).await {
+            Ok(Ok(result)) => result,
+            _ => Ok(Vec::new()),
+        }
     }
 
     pub async fn search_soundcloud(&self, query: &str) -> Result<Vec<TrackItem>, String> {
@@ -1632,6 +1666,11 @@ impl CoreClient {
             self.ytm_search_raw(trimmed, Some(VIDEO_PARAMS), visitor.as_deref()),
         );
 
+        // With nothing from YouTube the person has to be told, not shown a half-empty list.
+        if let (Err(e), Err(_)) = (&songs_v, &mixed_v) {
+            return Err(e.clone());
+        }
+
         let mut bundle = SearchBundle::default();
         let mut seen_entities = std::collections::HashSet::new();
         let tokens = nuvo_query_tokens(trimmed);
@@ -1690,17 +1729,18 @@ impl CoreClient {
         }
 
         let mut seen_tracks = std::collections::HashSet::new();
+        let (good_mixed, weak_mixed): (Vec<TrackItem>, Vec<TrackItem>) = raw_mixed
+            .into_iter()
+            .filter(|t| !is_junk_track(&t.title, &q_lower))
+            .partition(|t| nuvo_matches_well(t, &tokens));
         for mut tr in good_songs
             .into_iter()
-            .chain(
-                raw_mixed
-                    .into_iter()
-                    .filter(|t| !is_junk_track(&t.title, &q_lower)),
-            )
+            .chain(good_mixed)
             .chain(good_videos)
             .chain(weak_songs)
+            .chain(weak_mixed)
         {
-            if tr.id.is_empty() || !seen_tracks.insert(tr.id.clone()) {
+            if tr.id.is_empty() || is_podcast(&tr) || !seen_tracks.insert(tr.id.clone()) {
                 continue;
             }
             if tr.duration_ms == 0 {
@@ -2110,6 +2150,34 @@ impl CoreClient {
         page
     }
 
+    async fn ytm_continue_raw(&self, token: &str, visitor: Option<&str>) -> Result<Value, String> {
+        let mut client = json!({
+            "clientName": "WEB_REMIX",
+            "clientVersion": "1.20261027.10.00",
+            "hl": "es",
+            "gl": "US"
+        });
+        if let Some(v) = visitor {
+            client["visitorData"] = json!(v);
+        }
+        let body = json!({ "continuation": token, "context": { "client": client } });
+        let mut req = self
+            .http
+            .post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .timeout(Duration::from_secs(9))
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .json(&body);
+        if let Some(v) = visitor {
+            req = req.header("X-Goog-Visitor-Id", v);
+        }
+        let resp = req.send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        resp.json::<Value>().await.map_err(|e| e.to_string())
+    }
+
     /// Stage 2 background fetch of an artist's full popular songs list (20-100 tracks)
     /// without blocking the initial Artist Hero paint!
     pub async fn fetch_artist_more_songs(
@@ -2126,6 +2194,22 @@ impl CoreClient {
             return Vec::new();
         };
         let mut tracks = parse_ytm_search_response(&full_v);
+        // YouTube hands out 100 songs at a time; follow the "more" key for the rest.
+        let mut next = find_continuation(&full_v);
+        for _ in 0..15 {
+            let Some(token) = next else {
+                break;
+            };
+            let Ok(page) = self.ytm_continue_raw(&token, visitor.as_deref()).await else {
+                break;
+            };
+            let more = parse_ytm_search_response(&page);
+            if more.is_empty() {
+                break;
+            }
+            tracks.extend(more);
+            next = find_continuation(&page);
+        }
         let mut seen = std::collections::HashSet::new();
         tracks.retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
         for tr in &mut tracks {
@@ -2178,7 +2262,7 @@ impl CoreClient {
                 }
             }
             let sem = IMG_SEM
-                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(10)))
+                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(20)))
                 .clone();
             let _permit = sem.acquire_owned().await.ok()?;
             for attempt in 0..2 {
@@ -2213,7 +2297,20 @@ impl CoreClient {
         None
     }
 
+    /// One quick retry: a dropped connection usually works the second time.
     async fn ytm_search_raw(
+        &self,
+        query: &str,
+        params: Option<&str>,
+        visitor: Option<&str>,
+    ) -> Result<Value, String> {
+        match self.ytm_search_once(query, params, visitor).await {
+            Ok(v) => Ok(v),
+            Err(_) => self.ytm_search_once(query, params, visitor).await,
+        }
+    }
+
+    async fn ytm_search_once(
         &self,
         query: &str,
         params: Option<&str>,
@@ -2242,7 +2339,7 @@ impl CoreClient {
         let mut req = self
             .http
             .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
-            .timeout(Duration::from_secs(9))
+            .timeout(Duration::from_secs(6))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("Origin", "https://music.youtube.com")
@@ -2506,7 +2603,7 @@ impl CoreClient {
             match self
                 .http
                 .get(url)
-                .header("User-Agent", "Vortex/1.2.9")
+                .header("User-Agent", concat!("Vortex/", env!("CARGO_PKG_VERSION")))
                 .send()
                 .await
             {
@@ -3316,8 +3413,15 @@ impl CoreClient {
     pub async fn fetch_cover_bytes(&self, track: &TrackItem) -> Option<Vec<u8>> {
         if let Some(url) = track.cover_url.as_deref() {
             if url.starts_with("http://") || url.starts_with("https://") {
-                if let Some(bytes) = self.fetch_url_bytes(url).await {
+                // Lists only need a small picture, which downloads much faster than the big one.
+                let small = sized_cover_url(url);
+                if let Some(bytes) = self.fetch_url_bytes(&small).await {
                     return Some(bytes);
+                }
+                if small != url {
+                    if let Some(bytes) = self.fetch_url_bytes(url).await {
+                        return Some(bytes);
+                    }
                 }
             }
         }
@@ -3851,6 +3955,46 @@ fn is_junk_track(title: &str, query_lower: &str) -> bool {
     ];
     JUNK.iter()
         .any(|p| t.contains(p) && !query_lower.contains(p))
+}
+
+/// Asks Google's image server for the size the app actually draws.
+pub fn sized_cover_url(url: &str) -> String {
+    if url.contains("googleusercontent.com/") {
+        if let Some((base, size)) = url.rsplit_once("=w") {
+            if size.starts_with(|c: char| c.is_ascii_digit()) && size.contains("-h") {
+                let px = crate::ui::covers::cover_quality_px().max(256);
+                return format!("{base}=w{px}-h{px}-l90-rj");
+            }
+        }
+    }
+    url.to_string()
+}
+
+/// Podcast episodes show up among mixed results; this is a music search.
+fn is_podcast(track: &TrackItem) -> bool {
+    let who = track.artist.trim().to_lowercase();
+    ["episodio", "episode", "podcast"]
+        .iter()
+        .any(|w| who == *w || who.starts_with(&format!("{w} •")))
+}
+
+/// The key for the next batch of a long song list, if there is one.
+fn find_continuation(root: &Value) -> Option<String> {
+    // Only look inside the song list: other parts of the page have keys of their own.
+    let list = [
+        "appendContinuationItemsAction",
+        "musicPlaylistShelfContinuation",
+        "musicShelfContinuation",
+        "musicPlaylistShelfRenderer",
+        "musicShelfRenderer",
+    ]
+    .iter()
+    .find_map(|name| find_first_obj(root, name))?;
+    find_first_obj(list, "continuationCommand")
+        .and_then(|c| c.get("token"))
+        .or_else(|| find_first_obj(list, "nextContinuationData").and_then(|c| c.get("continuation")))
+        .and_then(|t| t.as_str())
+        .map(String::from)
 }
 
 fn parse_ytm_search_response(root: &Value) -> Vec<TrackItem> {
@@ -4755,5 +4899,72 @@ mod download_check_tests {
         let list = format!("{}  yt-dlp.exe.sig\n{ABC}  yt-dlp.exe\n", "0".repeat(64));
         assert_eq!(find_checksum(&list, "yt-dlp.exe"), Some(ABC));
         assert_eq!(find_checksum(&list, "missing.exe"), None);
+    }
+}
+
+/// Vortex and Vortex Tempest ship in the same GitHub release. Tempest installers are named
+/// `Vortex-Tempest-Instalador-X.Y.Z.exe` (without the word "setup", so that 1.2.9, which takes
+/// the first asset containing it, never picks Tempest by mistake).
+fn is_own_installer(name: &str, tempest: bool) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".exe") && n.contains("tempest") == tempest
+}
+
+#[cfg(test)]
+mod edition_tests {
+    use super::is_own_installer;
+
+    #[test]
+    fn each_edition_takes_only_its_installer() {
+        let classic = "Vortex-Setup-1.3.0.exe";
+        let tempest = "Vortex-Tempest-Instalador-1.3.0.exe";
+        assert!(is_own_installer(classic, false) && !is_own_installer(tempest, false));
+        assert!(is_own_installer(tempest, true) && !is_own_installer(classic, true));
+        assert!(!tempest.to_ascii_lowercase().contains("setup"));
+    }
+}
+
+#[cfg(test)]
+mod reupload_tests {
+    use super::*;
+
+    fn track(source: TrackSource, title: &str, artist: &str) -> TrackItem {
+        TrackItem {
+            id: title.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: String::new(),
+            duration_ms: 1,
+            source,
+            cover_url: None,
+            raw_snapshot: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn long_lists_say_how_to_continue() {
+        let first = serde_json::json!({"contents": {"musicPlaylistShelfRenderer": {"contents": [
+            {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "abc"}}}}
+        ]}}});
+        let old = serde_json::json!({"continuationContents": {"musicPlaylistShelfContinuation": {
+            "continuations": [{"nextContinuationData": {"continuation": "def"}}]
+        }}});
+        let last = serde_json::json!({"contents": {"musicPlaylistShelfRenderer": {"contents": []}}});
+        assert_eq!(find_continuation(&first).as_deref(), Some("abc"));
+        assert_eq!(find_continuation(&old).as_deref(), Some("def"));
+        assert_eq!(find_continuation(&last), None);
+    }
+
+    #[test]
+    fn copies_uploaded_by_others_go_last() {
+        let mut songs = vec![
+            track(TrackSource::SoundCloud, "Ado - Odo", "_yuuki_370_"),
+            track(TrackSource::SoundCloud, "Ado - Show", "Ado Official"),
+            track(TrackSource::YouTube, "Usseewa", "Ado"),
+        ];
+        demote_reuploads("ado", &mut songs);
+        assert_eq!(songs[0].title, "Ado - Show");
+        assert_eq!(songs[1].title, "Usseewa");
+        assert_eq!(songs[2].artist, "_yuuki_370_");
     }
 }
