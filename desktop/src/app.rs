@@ -235,6 +235,8 @@ pub enum Message {
     WallpaperChosen(Option<Result<u32, String>>),
     RemoveWallpaper,
     NextWallpaper,
+    ShowWallpaper(u32),
+    RemoveWallpaperAt(u32),
     SkipTempestIntro,
     NavBack,
     NavForward,
@@ -3617,6 +3619,7 @@ impl VortexApp {
                         self.look.photo = have;
                         self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
                         self.wallpaper_since = std::time::Instant::now();
+                        crate::ui::tempest_look::forget_thumbnails();
                         self.look.save();
                     }
                     Some(Err(e)) => self.toast = Some(e),
@@ -3629,6 +3632,32 @@ impl VortexApp {
                 self.look.wallpaper = false;
                 self.look.photos = 0;
                 self.look.photo = 0;
+                self.look.save();
+                Task::none()
+            }
+            Message::ShowWallpaper(slot) => {
+                if slot < self.look.photos.max(1) {
+                    self.look.photo = slot;
+                    self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
+                    self.wallpaper_since = std::time::Instant::now();
+                    self.look.save();
+                }
+                Task::none()
+            }
+            Message::RemoveWallpaperAt(slot) => {
+                let count = self.look.photos.max(1);
+                if !self.look.wallpaper || slot >= count {
+                    return Task::none();
+                }
+                crate::ui::tempest_look::delete_wallpaper_at(slot, count);
+                self.look.photos = count - 1;
+                // Keep showing the same picture when one before it goes away.
+                if slot < self.look.photo {
+                    self.look.photo -= 1;
+                }
+                self.look.photo = self.look.photo.min(self.look.photos.saturating_sub(1));
+                self.look.wallpaper = self.look.photos > 0;
+                self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
                 self.look.save();
                 Task::none()
             }

@@ -196,6 +196,74 @@ pub fn delete_wallpapers() {
     for slot in 0..MAX_PHOTOS {
         let _ = std::fs::remove_file(wallpaper_path(slot));
     }
+    forget_thumbnails();
+}
+
+/// Removes one picture and moves the following ones up, so there are no gaps.
+pub fn delete_wallpaper_at(slot: u32, count: u32) {
+    let _ = std::fs::remove_file(wallpaper_path(slot));
+    for next in slot + 1..count {
+        let _ = std::fs::rename(wallpaper_path(next), wallpaper_path(next - 1));
+    }
+    forget_thumbnails();
+}
+
+thread_local! {
+    static THUMBNAILS: RefCell<std::collections::HashMap<u32, Option<image::Handle>>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Call whenever the saved pictures change.
+pub fn forget_thumbnails() {
+    THUMBNAILS.with(|t| t.borrow_mut().clear());
+}
+
+/// Small preview of a saved picture, made once.
+fn thumbnail(slot: u32) -> Option<image::Handle> {
+    THUMBNAILS.with(|t| {
+        t.borrow_mut()
+            .entry(slot)
+            .or_insert_with(|| {
+                let small = ::image::open(wallpaper_path(slot))
+                    .ok()?
+                    .resize_to_fill(240, 150, ::image::imageops::FilterType::Triangle)
+                    .to_rgba8();
+                let (w, h) = small.dimensions();
+                Some(image::Handle::from_rgba(w, h, small.into_raw()))
+            })
+            .clone()
+    })
+}
+
+/// The added pictures: click one to show it, or remove just that one.
+fn gallery<'a>(look: &Look, p: Palette, count: u32) -> Element<'a, Message> {
+    let mut rows = column![].spacing(10);
+    let slots: Vec<u32> = (0..count).collect();
+    for chunk in slots.chunks(4) {
+        let mut line = row![].spacing(10);
+        for &slot in chunk {
+            let current = slot == look.photo;
+            let picture: Element<'a, Message> = match thumbnail(slot) {
+                Some(h) => image(h).width(120).height(75).into(),
+                None => Space::new(120, 75).into(),
+            };
+            let show = button(picture)
+                .padding(3)
+                .style(move |_, _| button::Style {
+                    background: current.then(|| Background::Color(p.accent)),
+                    border: Border { radius: 8.0.into(), ..Default::default() },
+                    ..Default::default()
+                })
+                .on_press(Message::ShowWallpaper(slot));
+            line = line.push(
+                column![show, pill(p, "Quitar", false, Message::RemoveWallpaperAt(slot))]
+                    .spacing(6)
+                    .align_x(Alignment::Center),
+            );
+        }
+        rows = rows.push(line);
+    }
+    rows.into()
 }
 
 struct Picture {
@@ -390,7 +458,7 @@ pub fn picture_settings<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Messa
         buttons = buttons.push(pill(p, "Siguiente", false, Message::NextWallpaper));
     }
     if look.wallpaper {
-        let remove = if photos > 1 { "Quitar todas" } else { "Quitar" };
+        let remove = "Quitar todas";
         buttons = buttons.push(pill(p, remove, false, Message::RemoveWallpaper));
     }
     c = c.push(buttons).push(
@@ -398,6 +466,9 @@ pub fn picture_settings<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Messa
             .size(12)
             .color(p.ink3),
     );
+    if photos > 0 {
+        c = c.push(gallery(&look, p, photos));
+    }
     if photos > 1 {
         let every = |secs: u32| {
             let mut next = look;
