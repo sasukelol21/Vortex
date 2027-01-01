@@ -94,6 +94,12 @@ pub struct Look {
     pub wallpaper: bool,
     /// Changes with every new picture so the old one is not reused.
     pub wallpaper_rev: u32,
+    /// How many pictures were added (a picture chosen before this existed counts as one).
+    pub photos: u32,
+    /// The picture on screen.
+    pub photo: u32,
+    /// Seconds between pictures; 0 keeps the same one.
+    pub every: u32,
     pub dim: f32,
     pub blur: f32,
 }
@@ -106,6 +112,9 @@ impl Default for Look {
             custom: Custom::default(),
             wallpaper: false,
             wallpaper_rev: 0,
+            photos: 0,
+            photo: 0,
+            every: 60,
             dim: 0.55,
             blur: 0.0,
         }

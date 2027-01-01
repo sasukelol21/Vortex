@@ -145,19 +145,45 @@ fn gradient(c: &Custom) -> image::Handle {
     })
 }
 
-fn wallpaper_path() -> std::path::PathBuf {
-    AppConfig::config_path().with_file_name("tempest_wallpaper.jpg")
+pub const MAX_PHOTOS: u32 = 20;
+
+fn wallpaper_path(slot: u32) -> std::path::PathBuf {
+    let name = match slot {
+        0 => "tempest_wallpaper.jpg".to_string(),
+        n => format!("tempest_wallpaper_{n}.jpg"),
+    };
+    AppConfig::config_path().with_file_name(name)
+}
+
+/// Saves the chosen pictures after the ones already there; returns how many could be added.
+pub fn import_wallpapers(sources: &[std::path::PathBuf], have: u32) -> Result<u32, String> {
+    let mut added = 0;
+    let mut error = "Ya tienes el máximo de 20 fotos".to_string();
+    for source in sources {
+        if have + added >= MAX_PHOTOS {
+            break;
+        }
+        match import_wallpaper(source, have + added) {
+            Ok(()) => added += 1,
+            Err(e) => error = e,
+        }
+    }
+    if added == 0 {
+        Err(error)
+    } else {
+        Ok(added)
+    }
 }
 
 /// Keeps a screen-sized copy, so the picture still works if the original is moved.
-pub fn import_wallpaper(source: &std::path::Path) -> Result<(), String> {
+fn import_wallpaper(source: &std::path::Path, slot: u32) -> Result<(), String> {
     let img = ::image::open(source).map_err(|_| "No se pudo abrir esa imagen".to_string())?;
     let img = if img.width() > 1920 || img.height() > 1200 {
         img.resize(1920, 1200, ::image::imageops::FilterType::Triangle)
     } else {
         img
     };
-    let path = wallpaper_path();
+    let path = wallpaper_path(slot);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -166,8 +192,10 @@ pub fn import_wallpaper(source: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("No se pudo guardar el fondo: {e}"))
 }
 
-pub fn delete_wallpaper() {
-    let _ = std::fs::remove_file(wallpaper_path());
+pub fn delete_wallpapers() {
+    for slot in 0..MAX_PHOTOS {
+        let _ = std::fs::remove_file(wallpaper_path(slot));
+    }
 }
 
 struct Picture {
@@ -177,14 +205,14 @@ struct Picture {
 }
 
 /// The picture with the wanted blur; decoded once and reused between frames.
-fn wallpaper(rev: u32, blur: f32) -> Option<image::Handle> {
+fn wallpaper(rev: u32, slot: u32, blur: f32) -> Option<image::Handle> {
     thread_local! {
         static CACHE: RefCell<Option<Picture>> = const { RefCell::new(None) };
     }
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.as_ref().map(|c| c.rev) != Some(rev) {
-            let source = ::image::open(wallpaper_path()).ok().map(|i| i.to_rgba8());
+            let source = ::image::open(wallpaper_path(slot)).ok().map(|i| i.to_rgba8());
             *cache = Some(Picture { rev, source, shown: None });
         }
         let picture = cache.as_mut()?;
@@ -212,7 +240,7 @@ pub fn background<'a>(look: &Look, p: Palette) -> Option<Element<'a, Message>> {
         image(h).width(Length::Fill).height(Length::Fill).content_fit(fit)
     };
     if look.wallpaper {
-        if let Some(handle) = wallpaper(look.wallpaper_rev, look.blur) {
+        if let Some(handle) = wallpaper(look.wallpaper_rev, look.photo, look.blur) {
             let shade = alpha(p.deep, look.dim);
             return Some(
                 stack![
@@ -355,11 +383,39 @@ pub fn settings<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
 pub fn picture_settings<'a>(app: &'a VortexApp, p: Palette) -> Element<'a, Message> {
     let look = app.look;
     let mut c = column![txt_bold("Tu fondo").size(15).color(p.ink)].spacing(10);
-    let mut buttons = row![pill(p, "Elegir imagen", false, Message::PickWallpaper)].spacing(8);
-    if look.wallpaper {
-        buttons = buttons.push(pill(p, "Quitar", false, Message::RemoveWallpaper));
+    let photos = if look.wallpaper { look.photos.max(1) } else { 0 };
+    let add = if photos == 0 { "Elegir fotos" } else { "Añadir fotos" };
+    let mut buttons = row![pill(p, add, false, Message::PickWallpaper)].spacing(8);
+    if photos > 1 {
+        buttons = buttons.push(pill(p, "Siguiente", false, Message::NextWallpaper));
     }
-    c = c.push(buttons);
+    if look.wallpaper {
+        let remove = if photos > 1 { "Quitar todas" } else { "Quitar" };
+        buttons = buttons.push(pill(p, remove, false, Message::RemoveWallpaper));
+    }
+    c = c.push(buttons).push(
+        txt("Puedes elegir varias fotos para que vayan cambiando solas. Aviso: así la app usa más memoria, procesador y gráfica, y cuanto más rápido cambien, más gasta.")
+            .size(12)
+            .color(p.ink3),
+    );
+    if photos > 1 {
+        let every = |secs: u32| {
+            let mut next = look;
+            next.every = secs;
+            Message::SetTempestLook(next)
+        };
+        c = c
+            .push(txt(format!("{photos} fotos · cambiar cada")).size(12).color(p.ink3))
+            .push(
+                row![
+                    pill(p, "15 s", look.every == 15, every(15)),
+                    pill(p, "1 min", look.every == 60, every(60)),
+                    pill(p, "5 min", look.every == 300, every(300)),
+                    pill(p, "No cambiar", look.every == 0, every(0)),
+                ]
+                .spacing(8),
+            );
+    }
     if look.wallpaper {
         c = c
             .push(ranged(p, "Oscurecer", look.dim, 0.0..=0.9, 0.02, move |v| {

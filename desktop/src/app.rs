@@ -232,8 +232,9 @@ pub enum Message {
     PreviewTempestLook(crate::ui::tempest::Look),
     SaveTempestLook,
     PickWallpaper,
-    WallpaperChosen(Option<Result<(), String>>),
+    WallpaperChosen(Option<Result<u32, String>>),
     RemoveWallpaper,
+    NextWallpaper,
     SkipTempestIntro,
     NavBack,
     NavForward,
@@ -651,6 +652,7 @@ pub struct VortexApp {
     pub offline_dl_total: usize,
     pub offline_dl_done: usize,
     pub offline_dl_failed: usize,
+    wallpaper_since: std::time::Instant,
     pub offline_dl_active: bool,
     pub styles_pack_installed: bool,
     pub styles_pack_busy: bool,
@@ -888,6 +890,7 @@ impl VortexApp {
             offline_dl_total: 0,
             offline_dl_done: 0,
             offline_dl_failed: 0,
+            wallpaper_since: std::time::Instant::now(),
             offline_dl_active: false,
             styles_pack_installed: CoreClient::is_styles_pack_installed(),
             styles_pack_busy: false,
@@ -1035,6 +1038,12 @@ impl VortexApp {
 
     pub fn can_go_forward(&self) -> bool {
         self.nav_index + 1 < self.nav_history.len()
+    }
+
+    fn next_wallpaper(&mut self) {
+        self.look.photo = (self.look.photo + 1) % self.look.photos.max(1);
+        self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
+        self.wallpaper_since = std::time::Instant::now();
     }
 
     fn reset_scroll(&mut self) {
@@ -3579,27 +3588,35 @@ impl VortexApp {
                 self.look.save();
                 Task::none()
             }
-            Message::PickWallpaper => Task::perform(
-                async {
-                    let picked = rfd::AsyncFileDialog::new()
-                        .set_title("Elige un fondo")
-                        .add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"])
-                        .pick_file()
-                        .await?;
-                    let path = picked.path().to_path_buf();
-                    let done = tokio::task::spawn_blocking(move || {
-                        crate::ui::tempest_look::import_wallpaper(&path)
-                    })
-                    .await;
-                    Some(done.unwrap_or_else(|_| Err("No se pudo cargar el fondo".into())))
-                },
-                Message::WallpaperChosen,
-            ),
+            Message::PickWallpaper => {
+                let have = if self.look.wallpaper { self.look.photos.max(1) } else { 0 };
+                Task::perform(
+                    async move {
+                        let picked = rfd::AsyncFileDialog::new()
+                            .set_title("Elige una o varias fotos")
+                            .add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"])
+                            .pick_files()
+                            .await?;
+                        let paths: Vec<_> = picked.iter().map(|f| f.path().to_path_buf()).collect();
+                        let done = tokio::task::spawn_blocking(move || {
+                            crate::ui::tempest_look::import_wallpapers(&paths, have)
+                        })
+                        .await;
+                        Some(done.unwrap_or_else(|_| Err("No se pudo cargar el fondo".into())))
+                    },
+                    Message::WallpaperChosen,
+                )
+            }
             Message::WallpaperChosen(result) => {
                 match result {
-                    Some(Ok(())) => {
+                    Some(Ok(added)) => {
+                        let have = if self.look.wallpaper { self.look.photos.max(1) } else { 0 };
                         self.look.wallpaper = true;
+                        self.look.photos = have + added;
+                        // Show the first of the new ones straight away.
+                        self.look.photo = have;
                         self.look.wallpaper_rev = self.look.wallpaper_rev.wrapping_add(1);
+                        self.wallpaper_since = std::time::Instant::now();
                         self.look.save();
                     }
                     Some(Err(e)) => self.toast = Some(e),
@@ -3608,9 +3625,15 @@ impl VortexApp {
                 Task::none()
             }
             Message::RemoveWallpaper => {
-                crate::ui::tempest_look::delete_wallpaper();
+                crate::ui::tempest_look::delete_wallpapers();
                 self.look.wallpaper = false;
+                self.look.photos = 0;
+                self.look.photo = 0;
                 self.look.save();
+                Task::none()
+            }
+            Message::NextWallpaper => {
+                self.next_wallpaper();
                 Task::none()
             }
             Message::Seek(ms) => {
@@ -5190,6 +5213,15 @@ impl VortexApp {
                 self.load_all_task()
             }
             Message::Tick => {
+                // Only while the window is being used, so it costs nothing in the background.
+                if self.look.wallpaper
+                    && self.look.every > 0
+                    && self.look.photos > 1
+                    && self.main_focused
+                    && self.wallpaper_since.elapsed().as_secs() >= u64::from(self.look.every)
+                {
+                    self.next_wallpaper();
+                }
                 // Real wall-clock dt so adaptive FPS (60 Hz active / 10 Hz calm / 4 Hz idle / 2 Hz bg)
                 // keeps every animation, aurora drift, and listening stat 100% consistent!
                 let now = std::time::Instant::now();

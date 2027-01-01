@@ -10,6 +10,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use super::{alpha, content_width, fill, fit, glass, pill_button, round_button, small};
+use crate::ui::views::visible_rows;
 use crate::api::{ArtistRelease, SearchEntityKind, TrackItem};
 use crate::app::{
     LibraryTab, Message, PaletteFilter, SearchSource, SettingsTab, VortexApp, MAIN_SCROLL_ID,
@@ -270,6 +271,9 @@ fn song<'a>(
     mouse_area(line).on_right_press(menu()).into()
 }
 
+/// Height of one line of songs; lists only build the lines that are on screen.
+const ROW_H: f32 = 70.0;
+
 /// Songs in one or two columns inside a card.
 fn songs<'a>(
     app: &'a VortexApp,
@@ -281,8 +285,10 @@ fn songs<'a>(
     let columns = if width > 880.0 { 2 } else { 1 };
     let room = width / columns as f32 - 210.0;
     let shown = list.len().min(MAX_ROWS);
-    let mut all = column![].spacing(2);
-    for start in (0..shown).step_by(columns) {
+    let rows = shown.div_ceil(columns);
+    let (first, last) = visible_rows(app, 250.0, ROW_H, rows);
+    let mut all = column![Space::with_height(first as f32 * ROW_H)];
+    for start in (first..last).map(|r| r * columns) {
         let mut line = row![].spacing(14);
         for i in start..start + columns {
             if i < shown {
@@ -291,8 +297,9 @@ fn songs<'a>(
                 line = line.push(Space::with_width(Length::Fill));
             }
         }
-        all = all.push(line);
+        all = all.push(container(line).height(ROW_H));
     }
+    all = all.push(Space::with_height((rows - last) as f32 * ROW_H));
     if list.len() > shown {
         all = all.push(
             container(
@@ -607,8 +614,12 @@ pub fn artist<'a>(app: &'a VortexApp, p: Palette, latest: Option<&'a ArtistRelea
         // The artist page is already capped while collapsed, so the whole list is built when asked.
         let columns = if width > 880.0 { 2 } else { 1 };
         let room = width / columns as f32 - 210.0;
-        let mut all = column![].spacing(2);
-        for start in (0..shown.len()).step_by(columns) {
+        let rows = shown.len().div_ceil(columns);
+        // The header is the banner (four times wider than tall) plus name and buttons.
+        let top = if app.artist_backdrop.is_some() { width * 0.26 + 300.0 } else { 300.0 };
+        let (first, last) = visible_rows(app, top, ROW_H, rows);
+        let mut all = column![Space::with_height(first as f32 * ROW_H)];
+        for start in (first..last).map(|r| r * columns) {
             let mut line = row![].spacing(14);
             for i in start..start + columns {
                 if let Some(tr) = shown.get(i) {
@@ -618,8 +629,9 @@ pub fn artist<'a>(app: &'a VortexApp, p: Palette, latest: Option<&'a ArtistRelea
                     line = line.push(Space::with_width(Length::Fill));
                 }
             }
-            all = all.push(line);
+            all = all.push(container(line).height(ROW_H));
         }
+        all = all.push(Space::with_height((rows - last) as f32 * ROW_H));
         body = body.push(column![title, card(app, p, all)].spacing(10));
     }
 

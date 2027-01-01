@@ -3204,14 +3204,21 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                 .color(p.ink3),
         );
     } else {
-        for (idx, entry) in app.selected_playlist_items.iter().enumerate() {
+        let matching: Vec<_> = app
+            .selected_playlist_items
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                q.is_empty()
+                    || e.track.title.to_lowercase().contains(&q)
+                    || e.track.artist.to_lowercase().contains(&q)
+            })
+            .collect();
+        const ROW_H: f32 = 60.0;
+        let (first, last) = visible_rows(app, 300.0, ROW_H, matching.len());
+        rows_col = rows_col.spacing(0).push(Space::with_height(first as f32 * ROW_H));
+        for &(idx, entry) in &matching[first..last] {
             let tr = &entry.track;
-            if !q.is_empty()
-                && !tr.title.to_lowercase().contains(&q)
-                && !tr.artist.to_lowercase().contains(&q)
-            {
-                continue;
-            }
             let is_cur = app.current_track().map(|c| c.id == tr.id).unwrap_or(false);
             let cover = app.cover_cache.get(&tr.id);
             let note = app.config.track_notes.get(&tr.id);
@@ -3226,7 +3233,8 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
             let mut title_row = row![
                 txt_med(tr.title.clone())
                     .size(14)
-                    .color(if is_cur { p.accent } else { p.ink }),
+                    .color(if is_cur { p.accent } else { p.ink })
+                    .wrapping(iced::widget::text::Wrapping::None),
             ]
             .align_y(Alignment::Center)
             .spacing(8);
@@ -3237,12 +3245,18 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
             let main_btn = button(
                 row![
                     cover_box(cover, 44.0, 8.0, p),
-                    column![
-                        title_row,
-                        txt(subtitle_txt).size(12).color(p.ink3),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
+                    container(
+                        column![
+                            title_row,
+                            txt(subtitle_txt)
+                                .size(12)
+                                .color(p.ink3)
+                                .wrapping(iced::widget::text::Wrapping::None),
+                        ]
+                        .spacing(2)
+                    )
+                    .width(Length::Fill)
+                    .clip(true),
                     txt(if tr.duration_ms > 0 {
                         format_ms(tr.duration_ms)
                     } else {
@@ -3280,8 +3294,9 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
                 playlist_ctx: pl_ctx,
             });
 
-            rows_col = rows_col.push(full_row);
+            rows_col = rows_col.push(container(full_row).height(ROW_H));
         }
+        rows_col = rows_col.push(Space::with_height((matching.len() - last) as f32 * ROW_H));
     }
 
     scrollable(
@@ -3294,6 +3309,20 @@ pub fn playlist_detail_view(app: &VortexApp, p: Palette) -> Element<'_, Message>
     .style(thin_scrollbar_style(p))
     .height(Length::Fill)
     .into()
+}
+
+/// Which rows of a long list to build: the ones on screen plus a margin above and below.
+/// `top` is roughly where the list starts inside the page; every row must be `row_h` tall.
+pub fn visible_rows(app: &VortexApp, top: f32, row_h: f32, rows: usize) -> (usize, usize) {
+    const MARGIN: f32 = 700.0;
+    let count = ((app.main_height + 2.0 * MARGIN) / row_h).ceil() as usize;
+    if rows <= count {
+        return (0, rows);
+    }
+    let first = ((app.scroll_current_y - top - MARGIN) / row_h).floor().max(0.0) as usize;
+    // The list can shrink while the page is scrolled far down: never end up past it.
+    let first = first.min(rows - count);
+    (first, first + count)
 }
 
 /// Dedicated Nuvo-style Mix Detail page (opened when clicking MIX 1 / MIX 2 on Home!)
